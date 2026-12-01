@@ -1235,10 +1235,7 @@ export default function TripClient({
           </form>
         ) : (
           <div className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-4">
-            <h1 className="text-xl font-medium text-prose">
-              {trip.name}
-              {trip.hidden && <span className="ml-2 align-middle text-xs font-normal text-faint">hidden</span>}
-            </h1>
+            <h1 className="text-xl font-medium text-prose">{trip.name}</h1>
             <span className="text-sm text-faint">
               {dayLabel(trip.start_date)} – {dayLabel(trip.end_date)} · {dates.length} days
               {tripTz && editing && <span title="Times are entered in the trip's time zone"> · {tzLabel(tripTz)}</span>}

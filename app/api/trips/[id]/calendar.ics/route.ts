@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, TRAVEL_COOKIE, validCalendarToken, verifySessionToken } from "@/lib/auth";
+import { TRAVEL_COOKIE, validCalendarToken, verifySessionToken } from "@/lib/auth";
 import { getTrip, listPeople } from "@/lib/queries";
 import { instantOf } from "@/lib/time";
 
@@ -41,7 +41,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
   if (!signedIn && !validCalendarToken(id, request.nextUrl.searchParams.get("token"))) {
     return new Response("Not found", { status: 404 });
   }
-  const [data, people] = await Promise.all([getTrip(id, adminUnlocked(request)), listPeople()]);
+  const [data, people] = await Promise.all([getTrip(id), listPeople()]);
   if (!data) return new Response("Not found", { status: 404 });
   const who = (pid: number) => people.find((p) => p.id === pid)?.name ?? "";
   const hm = (local: string) => {

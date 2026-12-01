@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { getTravelDb } from "@/lib/db";
 import { tripVisible } from "@/lib/queries";
 import { buildMap, type Point } from "@/lib/geo";
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
   if ("response" in auth) return auth.response;
   const id = Number((await ctx.params).id);
   if (!Number.isInteger(id) || id <= 0) return Response.json({ error: "Invalid id" }, { status: 400 });
-  if (!(await tripVisible(id, adminUnlocked(request)))) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!(await tripVisible(id))) return Response.json({ error: "Not found" }, { status: 404 });
   const db = await getTravelDb();
   const t = await db.execute({ sql: "SELECT start_date, end_date FROM trips WHERE id = ?", args: [id] });
   if (!t.rows.length) return Response.json({ error: "Not found" }, { status: 404 });
