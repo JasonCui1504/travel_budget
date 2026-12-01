@@ -7,9 +7,10 @@ import { api, btnCls, ghostCls, inputCls, usd } from "../api";
 
 type Row = { id: number; name: string; start_date: string; end_date: string; spent: number; hidden: boolean };
 
-export default function AdminClient({ unlocked, trips }: { unlocked: boolean; trips: Row[] }) {
+export default function AdminClient({ unlocked, permanent, trips }: { unlocked: boolean; permanent: boolean; trips: Row[] }) {
   const router = useRouter();
   const [passphrase, setPassphrase] = useState("");
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -32,7 +33,7 @@ export default function AdminClient({ unlocked, trips }: { unlocked: boolean; tr
         className="mx-auto mt-10 max-w-xs space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          run(() => api("admin", "POST", { passphrase })).then(() => setPassphrase(""));
+          run(() => api("admin", "POST", { passphrase, remember })).then(() => setPassphrase(""));
         }}
       >
         <h1 className="text-lg font-medium text-prose">Admin</h1>
@@ -45,6 +46,10 @@ export default function AdminClient({ unlocked, trips }: { unlocked: boolean; tr
           placeholder="Passphrase"
           className={`${inputCls} w-full`}
         />
+        <label className="flex items-center gap-2 text-sm text-subtle">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          Keep unlocked on this browser
+        </label>
         {error && <p className="text-sm text-red-400">{error}</p>}
         <button disabled={busy || !passphrase} className={`${btnCls} w-full`}>
           {busy ? "Checking…" : "Unlock"}
@@ -63,7 +68,17 @@ export default function AdminClient({ unlocked, trips }: { unlocked: boolean; tr
       </div>
       <p className="mb-4 text-sm text-faint">
         A hidden trip — its calendar, expenses, estimated costs and to-dos — is left out of every page, total, map and
-        calendar feed until this passphrase is entered again. Unlocked for an hour on this browser.
+        calendar feed until this passphrase is entered again.{" "}
+        {permanent ? (
+          "Unlocked permanently on this browser (for your login only) until you lock it."
+        ) : (
+          <>
+            Unlocked for an hour on this browser.{" "}
+            <button className="text-accent hover:text-prose" disabled={busy} onClick={() => run(() => api("admin", "PATCH"))}>
+              Keep unlocked
+            </button>
+          </>
+        )}
       </p>
       {error && <p className="mb-3 text-sm text-red-400">{error}</p>}
       <ul className="divide-y divide-line border-y border-line">

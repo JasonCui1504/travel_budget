@@ -10,7 +10,9 @@ import {
 import { getTravelDb } from "@/lib/db";
 
 // Admin unlock for hidden trips (see lib/auth.ts). POST { passphrase } unlocks
-// for an hour, DELETE locks again, PUT { trip_id, hidden } hides or shows a trip.
+// for an hour (or, with remember: true, permanently on this browser), PATCH keeps
+// an existing unlock permanently, DELETE locks again, PUT { trip_id, hidden }
+// hides or shows a trip.
 
 // Per-user throttle on passphrase attempts (best effort: in-memory, per instance).
 const attempts = new Map<string, { count: number; resetAt: number }>();
@@ -34,14 +36,24 @@ export async function POST(request: NextRequest) {
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
   const key = `${auth.user}|${ip}`;
   if (limited(key)) return Response.json({ error: "Too many attempts. Try again in 15 minutes." }, { status: 429 });
-  const { passphrase } = await request.json().catch(() => ({}));
+  const { passphrase, remember } = await request.json().catch(() => ({}));
   if (typeof passphrase !== "string" || !(await validateAdminPassphrase(passphrase))) {
     console.warn(`Travel admin: wrong passphrase from "${auth.user}"`);
     return Response.json({ error: "Wrong passphrase" }, { status: 403 });
   }
   attempts.delete(key);
   const res = Response.json({ ok: true });
-  res.headers.set("Set-Cookie", adminCookieHeader(createAdminToken(auth.user)));
+  res.headers.set("Set-Cookie", adminCookieHeader(createAdminToken(auth.user, !!remember), !!remember));
+  return res;
+}
+
+/** Turns the current (hour-long) unlock into a permanent one, without asking for the passphrase again. */
+export async function PATCH(request: NextRequest) {
+  const auth = requireUser(request);
+  if ("response" in auth) return auth.response;
+  if (!adminUnlocked(request)) return Response.json({ error: "Locked — enter the passphrase again" }, { status: 403 });
+  const res = Response.json({ ok: true, permanent: true });
+  res.headers.set("Set-Cookie", adminCookieHeader(createAdminToken(auth.user, true), true));
   return res;
 }
 

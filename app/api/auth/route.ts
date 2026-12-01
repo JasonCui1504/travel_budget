@@ -1,8 +1,10 @@
 import { NextRequest } from "next/server";
 import {
+  ADMIN_COOKIE,
   clearAdminCookieHeader,
   clearCookieHeader,
   configured,
+  isPermanentAdminToken,
   createSessionToken,
   sessionCookieHeader,
   TRAVEL_COOKIE,
@@ -49,9 +51,13 @@ export async function POST(request: NextRequest) {
   return res;
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
   const res = Response.json({ ok: true });
   res.headers.append("Set-Cookie", clearCookieHeader());
-  res.headers.append("Set-Cookie", clearAdminCookieHeader());
+  // An hour-long admin unlock ends with the session; a "keep unlocked" one stays
+  // (it only works for the user who unlocked, so it's safe on a shared browser).
+  if (!isPermanentAdminToken(request.cookies.get(ADMIN_COOKIE)?.value)) {
+    res.headers.append("Set-Cookie", clearAdminCookieHeader());
+  }
   return res;
 }

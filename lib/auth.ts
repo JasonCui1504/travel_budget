@@ -134,11 +134,13 @@ export function validCalendarToken(tripId: number, token: string | null): boolea
 // page, total and feed until the admin passphrase is entered on /admin. The
 // passphrase is an scrypt hash in travel_settings (key "admin_passphrase"), set
 // with   node scripts/set-admin-passphrase.mjs [--env .env.travel-prod]
-// Unlocking sets a short-lived cookie tied to the signed-in user, so it doesn't
-// carry over if someone else signs in on the same browser.
+// Unlocking sets a cookie tied to the signed-in user, so it doesn't carry over
+// if someone else signs in on the same browser. It lasts an hour, or with
+// "keep unlocked" 400 days (the longest browsers keep a cookie) and survives sign-out.
 
 export const ADMIN_COOKIE = "travel_admin";
 const ADMIN_MAX_AGE_S = 60 * 60;
+const ADMIN_PERMANENT_S = 60 * 60 * 24 * 400;
 
 export async function validateAdminPassphrase(passphrase: string): Promise<boolean> {
   let stored: string | null = null;
@@ -162,8 +164,8 @@ export async function validateAdminPassphrase(passphrase: string): Promise<boole
   }
 }
 
-export function createAdminToken(username: string): string {
-  const expires = Math.floor(Date.now() / 1000) + ADMIN_MAX_AGE_S;
+export function createAdminToken(username: string, permanent = false): string {
+  const expires = Math.floor(Date.now() / 1000) + (permanent ? ADMIN_PERMANENT_S : ADMIN_MAX_AGE_S);
   return `${expires}:${sign(`admin:${username}:${expires}`)}`;
 }
 
@@ -176,8 +178,14 @@ export function verifyAdminToken(username: string | null, token: string | undefi
   return Number(expires) >= Math.floor(Date.now() / 1000);
 }
 
-export function adminCookieHeader(token: string): string {
-  return `${ADMIN_COOKIE}=${token}; HttpOnly; Path=/; Max-Age=${ADMIN_MAX_AGE_S}; SameSite=Strict${
+/** A "keep unlocked" token: one that outlasts the hour a plain unlock gets. */
+export function isPermanentAdminToken(token: string | undefined): boolean {
+  const expires = Number(token?.split(":")[0]);
+  return Number.isFinite(expires) && expires - Math.floor(Date.now() / 1000) > ADMIN_MAX_AGE_S;
+}
+
+export function adminCookieHeader(token: string, permanent = false): string {
+  return `${ADMIN_COOKIE}=${token}; HttpOnly; Path=/; Max-Age=${permanent ? ADMIN_PERMANENT_S : ADMIN_MAX_AGE_S}; SameSite=Strict${
     process.env.VERCEL ? "; Secure" : ""
   }`;
 }
