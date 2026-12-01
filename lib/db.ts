@@ -207,6 +207,9 @@ async function migrate(client: Client): Promise<void> {
   if (!haveTrip.has("show_route")) await client.execute("ALTER TABLE trips ADD COLUMN show_route INTEGER NOT NULL DEFAULT 0");
   // 1 = the trip page's map is switched off (for trips where it isn't useful).
   if (!haveTrip.has("hide_map")) await client.execute("ALTER TABLE trips ADD COLUMN hide_map INTEGER NOT NULL DEFAULT 0");
+  // 1 = hidden: the trip and everything tied to it (expenses, estimates, to-dos,
+  // calendar, map, feeds) is left out everywhere until it's unhidden on /admin.
+  if (!haveTrip.has("hidden")) await client.execute("ALTER TABLE trips ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
   if (!haveTrip.has("doc")) {
     await client.execute("ALTER TABLE trips ADD COLUMN doc TEXT NOT NULL DEFAULT ''");
     // One-time move of the old "Ideas & links" lists into each trip's doc, so

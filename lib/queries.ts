@@ -40,6 +40,8 @@ export type Trip = {
   show_route: boolean;
   /** The trip page's map is switched off. */
   hide_map: boolean;
+  /** Hidden from everyone until it's unhidden with the secret word (see /admin). */
+  hidden: boolean;
 };
 /** A to-do from the budget page, with an optional cost estimate and trip. */
 export type Todo = {
@@ -112,6 +114,14 @@ export type TripDay = {
 export type TripIdea = { id: number; trip_id: number; text: string };
 /** A cost expected on a trip, before it's paid and logged as an expense. */
 export type EstimatedExpense = { id: number; trip_id: number; item: string; category: string; amount: number };
+
+/**
+ * SQL that's true when the trip `col` is visible: no trip, or a trip that isn't
+ * hidden. Hidden trips' rows are left out in SQL so nothing about them reaches a page or feed.
+ */
+function visible(col: string): string {
+  return `(${col} IS NULL OR ${col} NOT IN (SELECT id FROM trips WHERE hidden = 1))`;
+}
 
 export const CATEGORIES = ["Flights", "Hotels", "Dates", "Car", "Other Transportation", "Other"];
 
@@ -186,7 +196,7 @@ export async function getUnlocks(): Promise<Map<string, boolean>> {
 
 export async function listExpenses(): Promise<Expense[]> {
   const db = await getTravelDb();
-  const rs = await db.execute("SELECT * FROM expenses ORDER BY month DESC, id DESC");
+  const rs = await db.execute(`SELECT * FROM expenses WHERE ${visible("trip_id")} ORDER BY month DESC, id DESC`);
   return rs.rows.map((r) => ({
     id: num(r.id),
     person_id: num(r.person_id),
@@ -325,6 +335,7 @@ function rowToTrip(r: Record<string, unknown>): Trip {
     time_zone: str(r.time_zone),
     show_route: num(r.show_route) === 1,
     hide_map: num(r.hide_map) === 1,
+    hidden: num(r.hidden) === 1,
   };
 }
 
@@ -332,9 +343,16 @@ export async function listTrips(): Promise<(Trip & { spent: number })[]> {
   const db = await getTravelDb();
   const rs = await db.execute(
     `SELECT t.*, COALESCE((SELECT SUM(amount) FROM expenses e WHERE e.trip_id = t.id), 0) AS spent
-     FROM trips t ORDER BY start_date DESC, id DESC`
+     FROM trips t WHERE t.hidden = 0 ORDER BY start_date DESC, id DESC`
   );
   return rs.rows.map((r) => ({ ...rowToTrip(r), spent: num(r.spent) }));
+}
+
+/** Whether a trip exists and isn't hidden. */
+export async function tripVisible(id: number): Promise<boolean> {
+  const db = await getTravelDb();
+  const rs = await db.execute({ sql: "SELECT hidden FROM trips WHERE id = ?", args: [id] });
+  return rs.rows.length > 0 && num(rs.rows[0].hidden) === 0;
 }
 
 export async function getTrip(id: number): Promise<{
@@ -348,6 +366,7 @@ export async function getTrip(id: number): Promise<{
   const db = await getTravelDb();
   const t = await db.execute({ sql: "SELECT * FROM trips WHERE id = ?", args: [id] });
   if (t.rows.length === 0) return null;
+  if (num(t.rows[0].hidden) === 1) return null;
   const [events, days, expenses, ideas, flights, estimates] = await Promise.all([
     db.execute({ sql: "SELECT * FROM trip_events WHERE trip_id = ? ORDER BY date, start_hour", args: [id] }),
     db.execute({ sql: "SELECT * FROM trip_days WHERE trip_id = ? ORDER BY date", args: [id] }),
@@ -477,6 +496,7 @@ export async function listTodos(): Promise<Todo[]> {
   const db = await getTravelDb();
   const rs = await db.execute(
     `SELECT d.*, t.name AS trip_name FROM travel_todos d LEFT JOIN trips t ON t.id = d.trip_id
+     WHERE COALESCE(t.hidden, 0) = 0
      ORDER BY d.done, d.id`
   );
   return rs.rows.map((r) => ({
@@ -514,7 +534,8 @@ export async function tripStarts(): Promise<Record<number, TripStart>> {
      FROM trips t
      JOIN trip_events e ON e.trip_id = t.id
      LEFT JOIN trip_flights f ON f.event_id = e.id
-     WHERE e.date = t.start_date OR (e.date = date(t.start_date, '-1 day') AND f.id IS NOT NULL)`
+     WHERE (e.date = t.start_date OR (e.date = date(t.start_date, '-1 day') AND f.id IS NOT NULL))
+       AND t.hidden = 0`
   );
   const best = new Map<number, { at: number; start: TripStart }>();
   for (const r of rs.rows) {
@@ -546,7 +567,7 @@ export async function getPlanning(today: string): Promise<Planning> {
   const [events, stays, starts, todos] = await Promise.all([
     db.execute({
       sql: `SELECT e.trip_id, t.name AS trip_name, e.date, e.title FROM trip_events e JOIN trips t ON t.id = e.trip_id
-            WHERE e.status = 'not_booked' AND t.done = 0 AND t.end_date >= ? AND e.date BETWEEN t.start_date AND t.end_date
+            WHERE e.status = 'not_booked' AND t.done = 0 AND t.hidden = 0 AND t.end_date >= ? AND e.date BETWEEN t.start_date AND t.end_date
             ORDER BY t.start_date, e.date, e.start_hour`,
       args: [today],
     }),
@@ -554,7 +575,7 @@ export async function getPlanning(today: string): Promise<Planning> {
       sql: `SELECT d.trip_id, t.name AS trip_name, d.date, d.accommodation, d.accommodation_status, d.cancel_by, d.non_refundable,
                    d.car, d.car_status, d.car_cancel_by, d.car_non_refundable
             FROM trip_days d JOIN trips t ON t.id = d.trip_id
-            WHERE (d.accommodation != '' OR d.car != '') AND t.done = 0 AND t.end_date >= ? AND d.date BETWEEN t.start_date AND t.end_date
+            WHERE (d.accommodation != '' OR d.car != '') AND t.done = 0 AND t.hidden = 0 AND t.end_date >= ? AND d.date BETWEEN t.start_date AND t.end_date
             ORDER BY t.start_date, d.trip_id, d.date`,
       args: [today],
     }),
