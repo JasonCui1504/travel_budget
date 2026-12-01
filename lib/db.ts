@@ -17,6 +17,12 @@ const SCHEMA = [
     hash TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // App-wide settings, e.g. the admin passphrase hash (scripts/set-admin-passphrase.mjs).
+  `CREATE TABLE IF NOT EXISTS travel_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     slug TEXT NOT NULL UNIQUE,
@@ -202,6 +208,9 @@ async function migrate(client: Client): Promise<void> {
   if (!haveTrip.has("show_route")) await client.execute("ALTER TABLE trips ADD COLUMN show_route INTEGER NOT NULL DEFAULT 0");
   // 1 = the trip page's map is switched off (for trips where it isn't useful).
   if (!haveTrip.has("hide_map")) await client.execute("ALTER TABLE trips ADD COLUMN hide_map INTEGER NOT NULL DEFAULT 0");
+  // 1 = hidden: the trip and everything tied to it (expenses, estimates, to-dos,
+  // calendar, map, feeds) is left out everywhere until the admin passphrase is entered.
+  if (!haveTrip.has("hidden")) await client.execute("ALTER TABLE trips ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
   if (!haveTrip.has("doc")) {
     await client.execute("ALTER TABLE trips ADD COLUMN doc TEXT NOT NULL DEFAULT ''");
     // One-time move of the old "Ideas & links" lists into each trip's doc, so

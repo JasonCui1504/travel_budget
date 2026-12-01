@@ -128,3 +128,66 @@ export function calendarToken(tripId: number): string {
 export function validCalendarToken(tripId: number, token: string | null): boolean {
   return !!token && !!secret() && /^[0-9a-f]{32}$/.test(token) && safeEqual(calendarToken(tripId), token);
 }
+
+// ---- Admin unlock -----------------------------------------------------------
+// Hidden trips (trips.hidden = 1) and everything tied to them stay out of every
+// page, total and feed until the admin passphrase is entered on /admin. The
+// passphrase is an scrypt hash in travel_settings (key "admin_passphrase"), set
+// with   node scripts/set-admin-passphrase.mjs [--env .env.travel-prod]
+// Unlocking sets a short-lived cookie tied to the signed-in user, so it doesn't
+// carry over if someone else signs in on the same browser.
+
+export const ADMIN_COOKIE = "travel_admin";
+const ADMIN_MAX_AGE_S = 60 * 60;
+
+export async function validateAdminPassphrase(passphrase: string): Promise<boolean> {
+  let stored: string | null = null;
+  try {
+    const db = await getTravelDb();
+    const rs = await db.execute({ sql: "SELECT value FROM travel_settings WHERE key = 'admin_passphrase'" });
+    if (rs.rows.length) stored = String(rs.rows[0].value);
+  } catch (err) {
+    console.warn("travel_settings lookup failed", err);
+  }
+  if (!stored) {
+    console.warn("Travel admin: no passphrase set (scripts/set-admin-passphrase.mjs)");
+    return false;
+  }
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return false;
+  try {
+    return safeEqual(scryptSync(passphrase, salt, 64).toString("hex"), hash);
+  } catch {
+    return false;
+  }
+}
+
+export function createAdminToken(username: string): string {
+  const expires = Math.floor(Date.now() / 1000) + ADMIN_MAX_AGE_S;
+  return `${expires}:${sign(`admin:${username}:${expires}`)}`;
+}
+
+/** True when the admin cookie is valid, unexpired and was issued to this signed-in user. */
+export function verifyAdminToken(username: string | null, token: string | undefined): boolean {
+  if (!username || !token || !secret()) return false;
+  const [expires, sig] = token.split(":");
+  if (!expires || !sig || !/^[0-9a-f]+$/.test(sig)) return false;
+  if (!safeEqual(sign(`admin:${username}:${expires}`), sig)) return false;
+  return Number(expires) >= Math.floor(Date.now() / 1000);
+}
+
+export function adminCookieHeader(token: string): string {
+  return `${ADMIN_COOKIE}=${token}; HttpOnly; Path=/; Max-Age=${ADMIN_MAX_AGE_S}; SameSite=Strict${
+    process.env.VERCEL ? "; Secure" : ""
+  }`;
+}
+
+export function clearAdminCookieHeader(): string {
+  return `${ADMIN_COOKIE}=; HttpOnly; Path=/; Max-Age=0; SameSite=Strict`;
+}
+
+/** For API routes: whether hidden trips should be visible to this request. */
+export function adminUnlocked(request: NextRequest): boolean {
+  const user = verifySessionToken(request.cookies.get(TRAVEL_COOKIE)?.value);
+  return verifyAdminToken(user, request.cookies.get(ADMIN_COOKIE)?.value);
+}

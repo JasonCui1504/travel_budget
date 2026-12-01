@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
     db.execute(
       `SELECT t.id, t.name, t.start_date, t.end_date, t.time_zone
        FROM trips t
-       WHERE t.end_date >= date('now', '-365 days')
+       WHERE t.end_date >= date('now', '-365 days') AND t.hidden = 0
        ORDER BY t.start_date, t.id`
     ),
     tripStarts(),
