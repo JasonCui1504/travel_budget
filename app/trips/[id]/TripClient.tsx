@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFlight } from "@/lib/flight";
 import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
@@ -861,13 +861,19 @@ export default function TripClient({
   }
 
   const dayHasDetails = (d: string) => Object.values(filled(dayInfo.get(d) ?? blankDay(d))).some(Boolean);
-  const anyDayDetails = dates.some(dayHasDetails);
+  /** The day-details rows on the desktop grid, one per section so each lines up across days: all in Edit, in View only those some day uses. */
+  const detailRows = (["stay", "car", "notes", "meals"] as DaySection[]).filter(
+    (k) => editing || dates.some((d) => filled(dayInfo.get(d) ?? blankDay(d))[k])
+  );
 
   /**
    * A day's stay, car rental, notes and meals. Edit shows only the sections in
    * use, with "+ Stay"-style buttons for the rest; View shows only what's filled.
+   * With `only`, just that section (one row of the desktop grid); in View an
+   * empty one says so ("No stay").
    */
-  function dayDetails(date: string, stacked = false) {
+  function dayDetails(date: string, stacked = false, only?: DaySection) {
+    const want = (k: DaySection) => !only || only === k;
     const info = dayInfo.get(date) ?? blankDay(date);
     const has = filled(info);
     const meals = MEALS.filter((m) => info[m.key]);
@@ -878,10 +884,10 @@ export default function TripClient({
       const isOpen = (k: DaySection) => has[k] || openSections.has(`${date}|${k}`);
       // Opened from its "+" button (still empty): focus its first box.
       const fresh = (k: DaySection) => !has[k] && openSections.has(`${date}|${k}`);
-      const closed = (["stay", "car", "notes", "meals"] as DaySection[]).filter((k) => !isOpen(k));
+      const closed = (["stay", "car", "notes", "meals"] as DaySection[]).filter((k) => want(k) && !isOpen(k));
       return (
         <div className="flex flex-col gap-1.5 text-xs">
-          {isOpen("stay") && (
+          {want("stay") && isOpen("stay") && (
             <>
               <span className={`flex items-center ${head}`}>
                 Stay
@@ -915,9 +921,9 @@ export default function TripClient({
               />
             </>
           )}
-          {isOpen("car") && (
+          {want("car") && isOpen("car") && (
             <>
-              <span className={`mt-1 flex items-center ${head}`}>
+              <span className={`${only ? "" : "mt-1"} flex items-center ${head}`}>
                 Car rental
                 {confirmMark(date, "car_status")}
               </span>
@@ -950,9 +956,9 @@ export default function TripClient({
               />
             </>
           )}
-          {isOpen("notes") && (
+          {want("notes") && isOpen("notes") && (
             <>
-              <span className={`mt-1 ${head}`}>Notes</span>
+              <span className={`${only ? "" : "mt-1"} ${head}`}>Notes</span>
               <textarea
                 key={`n-${info.notes}`}
                 autoFocus={fresh("notes")}
@@ -964,9 +970,9 @@ export default function TripClient({
               />
             </>
           )}
-          {isOpen("meals") && (
+          {want("meals") && isOpen("meals") && (
             <>
-              <span className={`mt-1 ${head}`}>Meals</span>
+              <span className={`${only ? "" : "mt-1"} ${head}`}>Meals</span>
               {MEALS.map((m, i) => (
                 <input
                   key={`${m.key}-${info[m.key]}`}
@@ -980,7 +986,7 @@ export default function TripClient({
             </>
           )}
           {closed.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
+            <div className={`${only ? "" : "mt-1"} flex flex-wrap gap-1`}>
               {closed.map((k) => (
                 <button
                   key={k}
@@ -997,6 +1003,9 @@ export default function TripClient({
       );
     }
 
+    if (only && !has[only]) {
+      return <span className="text-xs italic text-faint">No {only === "car" ? "rental car" : SECTION_LABEL[only].toLowerCase()}</span>;
+    }
     if (!has.stay && !has.car && !has.notes && !has.meals) return null;
     const link = (href: string) => (
       <a href={href} target="_blank" rel="noopener noreferrer" className="ml-1 shrink-0 text-faint hover:text-prose" title="Booking link">
@@ -1005,7 +1014,7 @@ export default function TripClient({
     );
     return (
       <div className={`flex flex-col gap-2 ${stacked ? "text-sm" : "text-xs"}`}>
-        {has.stay && (
+        {want("stay") && has.stay && (
           <div className="flex flex-col">
             <span className="flex min-w-0 items-center">
               <span className="mr-1" aria-label="Stay">🏨</span>
@@ -1023,7 +1032,7 @@ export default function TripClient({
             <span className="pl-5">{cancelShort(info)}</span>
           </div>
         )}
-        {has.car && (
+        {want("car") && has.car && (
           <div className="flex flex-col">
             <span className="flex min-w-0 items-center">
               <span className="mr-1" aria-label="Car rental">🚗</span>
@@ -1041,13 +1050,13 @@ export default function TripClient({
             )}
           </div>
         )}
-        {has.notes && (
+        {want("notes") && has.notes && (
           <p className="whitespace-pre-wrap text-subtle">
             <span className="mr-1" aria-label="Notes">📝</span>
             <Linkified text={info.notes} />
           </p>
         )}
-        {has.meals && (
+        {want("meals") && has.meals && (
           <div className="flex flex-col">
             {meals.map((m) => (
               <span key={m.key} className="text-subtle">
@@ -1351,17 +1360,19 @@ export default function TripClient({
                 {dayColumn(d)}
               </div>
             ))}
-            {/* Day details row: always in Edit; in View only when some day has something. */}
-            {(editing || anyDayDetails) && (
-              <>
-                <div className="sticky left-0 z-10 border-t border-line bg-surface" />
+            {/* Day details: one row per section (stays, cars, notes, meals), labelled on the left, so each lines up across days. */}
+            {detailRows.map((k) => (
+              <Fragment key={k}>
+                <div className="sticky left-0 z-10 flex items-start justify-end border-t border-line bg-surface px-1.5 py-2 text-right text-[10px] uppercase tracking-wide text-faint">
+                  {k === "car" ? "Car" : SECTION_LABEL[k]}
+                </div>
                 {cols.map((d) => (
                   <div key={d} className="border-l border-t border-line p-2">
-                    {dates.includes(d) ? dayDetails(d) : null}
+                    {dates.includes(d) ? dayDetails(d, false, k) : null}
                   </div>
                 ))}
-              </>
-            )}
+              </Fragment>
+            ))}
           </div>
         </div>
       )}
