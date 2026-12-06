@@ -373,6 +373,12 @@ export default function TripClient({
   const [drag, setDrag] = useState<{ date: string; anchor: number; cur: number } | null>(null);
   const [resize, setResize] = useState<{ id: number; edge: "start" | "end"; start: number; end: number } | null>(null);
   const [zoom, setZoom] = useZoom();
+  // Drag an event's body to move it within its day or onto another day (Edit only).
+  // `grab` is where on the event it was picked up, in hours from its start.
+  const [move, setMove] = useState<{ id: number; date: string; start: number; dur: number; grab: number; moved: boolean } | null>(null);
+  const moveRef = useRef<typeof move>(null);
+  // A move ends with a click on the event; that click shouldn't open the editor.
+  const skipClick = useRef(false);
   const colRefs = useRef(new Map<string, HTMLDivElement>());
   const calendarRef = useRef<HTMLDivElement>(null);
   // On touch, a drag or resize starts only after the finger is held still (so scrolling in Edit
@@ -622,6 +628,60 @@ export default function TripClient({
     return Math.max(from, Math.min(to, from + Math.round(y / row / STEP) * STEP));
   }
 
+  /** The day column under the pointer, if any. */
+  function columnAt(clientX: number) {
+    for (const [d, el] of colRefs.current) {
+      if (!el.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      if (clientX >= r.left && clientX < r.right) return d;
+    }
+    return null;
+  }
+
+  /** Pick an event up and follow the pointer (across days too) until it's let go, then save where it landed. */
+  function startMove(ev: React.PointerEvent, e: TripEvent, d: string) {
+    const pointerId = ev.pointerId;
+    const x0 = ev.clientX;
+    const y0 = ev.clientY;
+    const set = (m: typeof move) => {
+      moveRef.current = m;
+      setMove(m);
+    };
+    const onMove = (pe: PointerEvent) => {
+      const cur = moveRef.current;
+      if (pe.pointerId !== pointerId || !cur) return;
+      // A mouse needs to travel a little first, so a plain click still opens the event.
+      if (!cur.moved && Math.hypot(pe.clientX - x0, pe.clientY - y0) < 5) return;
+      const day = columnAt(pe.clientX) ?? cur.date;
+      const start = Math.max(0, Math.min(24 - cur.dur, hourAt(day, pe.clientY) - cur.grab));
+      if (cur.moved && day === cur.date && start === cur.start) return;
+      set({ ...cur, moved: true, date: day, start });
+    };
+    const finish = (save: boolean) => (pe: PointerEvent) => {
+      if (pe.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      gesture.current = false;
+      const cur = moveRef.current;
+      set(null);
+      if (!cur?.moved) return;
+      skipClick.current = true;
+      if (save && (cur.date !== e.date || cur.start !== e.start_hour))
+        run(() =>
+          api(`events/${e.id}`, "PUT", { ...e, trip_id: trip.id, date: cur.date, start_hour: cur.start, end_hour: cur.start + cur.dur })
+        );
+    };
+    const up = finish(true);
+    const cancel = finish(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    const dur = e.end_hour - e.start_hour;
+    // A held finger lifts the event straight away, so it's clear the drag has begun.
+    set({ id: e.id, date: d, start: e.start_hour, dur, grab: hourAt(d, y0) - e.start_hour, moved: ev.pointerType === "touch" });
+  }
+
   function openEditor(e: TripEvent) {
     setViewing(null);
     setMode("edit");
@@ -659,7 +719,11 @@ export default function TripClient({
 
   /** One day's column of hours with its events; shared by the grid and the phone day view. */
   function dayColumn(d: string) {
-    const placed = layout(inTrip.filter((e) => e.date === d));
+    // An event being moved is drawn where it would land.
+    const shown = move?.moved
+      ? inTrip.map((b) => (b.id === move.id && !b.seg ? { ...b, date: move.date, start_hour: move.start, end_hour: move.start + move.dur } : b))
+      : inTrip;
+    const placed = layout(shown.filter((e) => e.date === d));
     const sel = drag && drag.date === d ? { a: Math.min(drag.anchor, drag.cur), b: Math.max(drag.anchor, drag.cur) + STEP } : null;
     return (
       <div
@@ -778,21 +842,32 @@ export default function TripClient({
           const height = (Math.min(end, to) - Math.max(start, from)) * row;
           const hasLinks = LINKS.some((l) => e[l.key]);
           const seg = e.seg;
+          const lifted = !seg && move?.moved && move.id === e.id;
           return (
             <div
               key={seg ? `${e.id}-${seg.flight.id}-${seg.part}` : e.id}
               role="button"
               tabIndex={0}
-              onPointerDown={(ev) => ev.stopPropagation()}
+              onPointerDown={(ev) => {
+                ev.stopPropagation();
+                skipClick.current = false;
+                // Flights set their event's times, so only plain events can be dragged.
+                if (!editing || seg || ev.button !== 0) return;
+                const orig = events.find((x) => x.id === e.id);
+                if (orig) pressThen(ev, ev.currentTarget, () => startMove(ev, orig, d));
+              }}
               // A flight block is a slice of its event: open the event itself.
-              onClick={() => openEvent(e.id)}
+              onClick={() => {
+                if (skipClick.current) skipClick.current = false;
+                else openEvent(e.id);
+              }}
               onKeyDown={(ev) => ev.key === "Enter" && openEvent(e.id)}
               title={
                 seg
                   ? `${personName(seg.flight.person_id)}: ${seg.flight.from_code} ${timeOf(seg.flight.depart)} → ${seg.flight.to_code} ${timeOf(seg.flight.arrive)}${dayShift(seg.flight)} (local times) · ${e.title}`
                   : [e.title, e.location].filter(Boolean).join(" · ")
               }
-              className={`absolute flex cursor-pointer flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
+              className={`absolute flex ${editing && !seg ? (lifted ? "z-20 cursor-grabbing opacity-90 ring-2 ring-accent" : "cursor-grab") : "cursor-pointer"} flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
                 phone && !editing ? "text-[13px]" : "text-xs"
               }`}
               style={{
@@ -1297,7 +1372,7 @@ export default function TripClient({
           </button>
           {editing && (
             <p className="border-t border-line px-3 pb-1 pt-2 text-[11px] leading-snug text-faint">
-              Tip: drag down a day to add an event, drag an event&apos;s top or bottom edge to change its times, click one to edit.
+              Tip: drag down a day to add an event, drag an event to move it (to another day too), drag its top or bottom edge to change its times, click one to edit.
             </p>
           )}
         </div>
