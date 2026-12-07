@@ -118,6 +118,40 @@ function useZoom(): [number, (v: number) => void] {
   return [ZOOMS.includes(stored) ? stored : 1, set];
 }
 
+/** How many days the calendar shows side by side: 1, 3, or 0 for the whole trip; kept per device. */
+const SPANS = [1, 3, 0];
+const SPAN_KEY = "travel-calendar-days";
+function useDaySpan(): [number, (v: number) => void] {
+  const stored = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(SPAN_KEY, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(SPAN_KEY, cb);
+      };
+    },
+    () => {
+      try {
+        return localStorage.getItem(SPAN_KEY) ?? "0";
+      } catch {
+        return "0";
+      }
+    },
+    () => "0"
+  );
+  const set = (v: number) => {
+    try {
+      localStorage.setItem(SPAN_KEY, String(v));
+    } catch {
+      // Private mode: the choice lasts for this page only.
+    }
+    window.dispatchEvent(new Event(SPAN_KEY));
+  };
+  const n = Number(stored);
+  return [SPANS.includes(n) ? n : 0, set];
+}
+
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
 
 // Which zone View mode shows times in: "local" (the viewer's device, the default),
@@ -373,6 +407,7 @@ export default function TripClient({
   const [drag, setDrag] = useState<{ date: string; anchor: number; cur: number } | null>(null);
   const [resize, setResize] = useState<{ id: number; edge: "start" | "end"; start: number; end: number } | null>(null);
   const [zoom, setZoom] = useZoom();
+  const [daySpan, setDaySpan] = useDaySpan();
   // Drag an event's body to move it within its day or onto another day (Edit only).
   // `grab` is where on the event it was picked up, in hours from its start.
   const [move, setMove] = useState<{ id: number; date: string; start: number; dur: number; grab: number; moved: boolean } | null>(null);
@@ -501,9 +536,17 @@ export default function TripClient({
   const inTrip = blocks.filter((b) => cols.includes(b.date));
   const outside = events.filter((e) => !inTrip.some((b) => b.id === e.id)).length;
 
+  // Which days are on screen: the phone's View shows one; otherwise 1, 3 or every day (the
+  // "days" switch). A window starts at `phoneDay` (the day in focus), kept inside the trip.
+  const phoneView = phone && !editing;
+  const span = phoneView ? 1 : daySpan ? Math.min(daySpan, cols.length) : cols.length;
+  const firstIdx = Math.max(0, Math.min(cols.indexOf(phoneDay), cols.length - span));
+  const shownCols = cols.slice(firstIdx, firstIdx + span);
+  const pageDays = (dir: number) => setPhoneDay(cols[Math.max(0, Math.min(cols.length - span, firstIdx + dir * span))]);
+
   // Edit shows the whole day. View uses the trip's chosen hours, or fits the events.
-  // On a phone (one day at a time) the hours fit that day's events, not the whole trip's.
-  const fitTo = phone && !editing ? inTrip.filter((b) => b.date === phoneDay) : inTrip;
+  // Showing only some days, the hours fit those days' events, not the whole trip's.
+  const fitTo = !editing && span < cols.length ? inTrip.filter((b) => shownCols.includes(b.date)) : inTrip;
   const autoFrom = Math.max(0, Math.floor(Math.min(7, ...fitTo.map((e) => e.start_hour))) - (fitTo.length ? 1 : 0));
   const autoTo = Math.min(24, Math.ceil(Math.max(22, ...fitTo.map((e) => e.end_hour))));
   // The trip's chosen view hours are in its own zone, so a converted view fits the events instead.
@@ -1051,7 +1094,7 @@ export default function TripClient({
   const dayHasDetails = (d: string) => Object.values(filled(dayInfo.get(d) ?? blankDay(d))).some(Boolean);
   /** The day-details rows on the desktop grid, one per section so each lines up across days: all in Edit, in View only those some day uses. */
   const detailRows = (["stay", "car", "notes", "meals"] as DaySection[]).filter(
-    (k) => editing || dates.some((d) => filled(dayInfo.get(d) ?? blankDay(d))[k])
+    (k) => editing || shownCols.some((d) => dates.includes(d) && filled(dayInfo.get(d) ?? blankDay(d))[k])
   );
 
   /**
@@ -1380,7 +1423,6 @@ export default function TripClient({
     );
   }
 
-  const phoneView = phone && !editing;
   const dayIdx = cols.indexOf(phoneDay);
 
   return (
@@ -1432,6 +1474,20 @@ export default function TripClient({
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {!phoneView && cols.length > 1 && (
+            <div className="flex rounded border border-line p-0.5" role="group" aria-label="Days shown">
+              {SPANS.filter((n) => n < cols.length).map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setDaySpan(n)}
+                  title={n ? `Show ${n} day${n === 1 ? "" : "s"} at a time` : "Show every day"}
+                  className={`rounded px-2.5 py-1 text-xs transition-colors ${daySpan === n || (n === 0 && span === cols.length) ? "bg-lift text-prose" : "text-faint hover:text-subtle"}`}
+                >
+                  {n ? `${n}d` : "All"}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex items-center rounded border border-line text-sm leading-none text-subtle" role="group" aria-label="Calendar zoom">
             <button
               onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])}
@@ -1556,18 +1612,42 @@ export default function TripClient({
           </div>
         </div>
       ) : (
-        /* Desktop (and editing on any screen): every day side by side */
+        /* Desktop (and editing on any screen): the shown days side by side */
+        <div className="flex flex-col gap-2">
+        {span < cols.length && (
+          <div className="flex items-center justify-between">
+            <button className="px-2 py-0.5 text-2xl leading-none text-faint hover:text-prose disabled:opacity-30" disabled={firstIdx <= 0} onClick={() => pageDays(-1)} aria-label="Earlier days">
+              ‹
+            </button>
+            <span className="text-center text-sm text-subtle">
+              {span === 1 ? dayLabel(shownCols[0], true) : `${dayLabel(shownCols[0])} – ${dayLabel(shownCols[span - 1])}`}
+              <span className="ml-2 text-xs text-faint">
+                {dates.includes(shownCols[0])
+                  ? `day ${dates.indexOf(shownCols[0]) + 1}${span > 1 ? `–${dates.indexOf(shownCols[0]) + span}` : ""} of ${dates.length}`
+                  : ""}
+              </span>
+            </span>
+            <button
+              className="px-2 py-0.5 text-2xl leading-none text-faint hover:text-prose disabled:opacity-30"
+              disabled={firstIdx >= cols.length - span}
+              onClick={() => pageDays(1)}
+              aria-label="Later days"
+            >
+              ›
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-          <div className="grid" style={{ gridTemplateColumns: `56px repeat(${cols.length}, minmax(${editing ? 150 : 140}px, 1fr))` }}>
+          <div className="grid" style={{ gridTemplateColumns: `56px repeat(${shownCols.length}, minmax(${editing ? 150 : 140}px, 1fr))` }}>
             <div className="sticky left-0 z-10 border-b border-line bg-surface" />
-            {cols.map((d) => (
+            {shownCols.map((d) => (
               <div key={d} className="border-b border-l border-line px-2 py-2 text-center text-xs text-subtle">
                 {dayLabel(d)}
                 <span className="mt-0.5 block min-h-4 text-[11px] leading-snug text-faint">{weatherLine(d)}</span>
               </div>
             ))}
             <div className="sticky left-0 z-10 bg-surface">{hourGutter}</div>
-            {cols.map((d) => (
+            {shownCols.map((d) => (
               <div key={d} className="border-l border-line">
                 {dayColumn(d)}
               </div>
@@ -1578,7 +1658,7 @@ export default function TripClient({
                 <div className="sticky left-0 z-10 flex items-start justify-end border-t border-line bg-surface px-1.5 py-2 text-right text-[10px] uppercase tracking-wide text-faint">
                   {k === "car" ? "Car" : SECTION_LABEL[k]}
                 </div>
-                {cols.map((d) => (
+                {shownCols.map((d) => (
                   <div key={d} className="border-l border-t border-line p-2">
                     {dates.includes(d) ? dayDetails(d, false, k) : null}
                   </div>
@@ -1586,6 +1666,7 @@ export default function TripClient({
               </Fragment>
             ))}
           </div>
+        </div>
         </div>
       )}
       </div>
