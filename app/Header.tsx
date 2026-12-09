@@ -7,6 +7,7 @@ import { api } from "./api";
 const LINKS = [
   { href: "/", label: "Budget" },
   { href: "/trips", label: "Trips" },
+  { href: "/trash", label: "Bin" },
 ];
 
 export default function Header({ user }: { user: string }) {

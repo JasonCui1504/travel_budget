@@ -585,7 +585,8 @@ export default function TripClient({
       else eventId = (await api<{ id: number }>("events", "POST", body)).id;
       // Flights move the event to their times (in the trip's zone) on the server.
       if (chosen.length || hadFlights) await api(`events/${eventId}/flights`, "PUT", { flights: chosen });
-      if (idea_id) await api(`ideas/${idea_id}`, "DELETE");
+      // The idea lives on as the event, so it skips the bin.
+      if (idea_id) await api(`ideas/${idea_id}?bin=0`, "DELETE");
     });
     if (ok) setDraft(null);
     // The event was created but its flights were refused: keep editing that event, not a new one.
@@ -1407,7 +1408,7 @@ export default function TripClient({
           <button
             className={`${row} text-red-400`}
             onClick={async () => {
-              if (!confirm(`Delete "${trip.name}" and its whole calendar? Expenses stay in the budget, unlinked.`)) return;
+              if (!confirm(`Delete "${trip.name}" and its whole calendar? It goes to the Bin, where you can restore it. Expenses stay in the budget, unlinked.`)) return;
               if (await run(() => api(`trips/${trip.id}`, "DELETE"))) router.push("/trips");
             }}
           >
