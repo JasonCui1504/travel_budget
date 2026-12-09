@@ -161,6 +161,21 @@ const SCHEMA = [
     done INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // The bin (lib/trash.ts): everything deleted in the app, as JSON snapshots
+  // (a trip with its whole calendar), until it's restored or deleted from the
+  // bin. Nothing empties it automatically. trip_id has no foreign key on
+  // purpose: the trip may be in the bin too.
+  `CREATE TABLE IF NOT EXISTS trash (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    trip_id INTEGER,
+    trip_name TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   // Place lookups (OpenStreetMap Nominatim), kept so each typed location is
   // looked up once. found = 0 remembers a miss.
   `CREATE TABLE IF NOT EXISTS geocode_cache (
