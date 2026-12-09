@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   description: "Trips, itineraries and the travel budget.",
   robots: { index: false, follow: false },
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/icon-192.png?v=2", apple: "/apple-touch-icon.png?v=2" },
+  icons: { icon: "/icon-192.png?v=3", apple: "/apple-touch-icon.png?v=3" },
   appleWebApp: { capable: true, title: "Travels", statusBarStyle: "black" },
 };
 
