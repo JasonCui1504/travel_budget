@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Source for public/icon-*.png and apple-touch-icon.png. Full-bleed on purpose (no padding: Android crops maskable icons itself); the artwork stays inside the central 80% safe zone. Styled like the other dark home-screen tiles: near-black green, one simple sage/pale-mint glyph. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232d26"/>
+      <stop offset="1" stop-color="#131814"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- dotted route trailing the plane -->
+  <g fill="#6f9277">
+    <circle cx="150" cy="362" r="16"/>
+    <circle cx="180" cy="332" r="13"/>
+    <circle cx="208" cy="304" r="13"/>
+  </g>
+  <!-- paper plane: pale top wing, sage underside (like the wallet's card and body) -->
+  <g transform="translate(18 -10)">
+    <path d="M370 140 L 196 262 L 282 280 Z" fill="#dce6dd"/>
+    <path d="M370 140 L 282 280 L 306 360 Z" fill="#6f9277"/>
+    <path d="M370 140 L 282 280 L 292 312 Z" fill="#4f6b56"/>
+  </g>
+</svg>

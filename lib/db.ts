@@ -17,12 +17,6 @@ const SCHEMA = [
     hash TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  // App-wide settings, e.g. the admin passphrase hash (scripts/set-admin-passphrase.mjs).
-  `CREATE TABLE IF NOT EXISTS travel_settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
   `CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     slug TEXT NOT NULL UNIQUE,
@@ -91,7 +85,9 @@ const SCHEMA = [
     location TEXT NOT NULL DEFAULT '',
     map_link TEXT NOT NULL DEFAULT '',
     reservation_link TEXT NOT NULL DEFAULT '',
-    other_link TEXT NOT NULL DEFAULT ''
+    other_link TEXT NOT NULL DEFAULT '',
+    lat REAL,
+    lng REAL
   )`,
   `CREATE TABLE IF NOT EXISTS trip_days (
     trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
@@ -165,6 +161,21 @@ const SCHEMA = [
     done INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // The bin (lib/trash.ts): everything deleted in the app, as JSON snapshots
+  // (a trip with its whole calendar), until it's restored or deleted from the
+  // bin. Nothing empties it automatically. trip_id has no foreign key on
+  // purpose: the trip may be in the bin too.
+  `CREATE TABLE IF NOT EXISTS trash (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    trip_id INTEGER,
+    trip_name TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   // Place lookups (OpenStreetMap Nominatim), kept so each typed location is
   // looked up once. found = 0 remembers a miss.
   `CREATE TABLE IF NOT EXISTS geocode_cache (
@@ -194,6 +205,9 @@ async function migrate(client: Client): Promise<void> {
       await client.execute(`ALTER TABLE trip_events ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
     }
   }
+  // A pin dropped on the map (or a picked suggestion's position): used instead of looking up the location text.
+  if (!have.has("lat")) await client.execute("ALTER TABLE trip_events ADD COLUMN lat REAL");
+  if (!have.has("lng")) await client.execute("ALTER TABLE trip_events ADD COLUMN lng REAL");
   const expenseCols = await client.execute("PRAGMA table_info(expenses)");
   const haveExp = new Set(expenseCols.rows.map((r) => String(r.name)));
   if (!haveExp.has("flight_from")) await client.execute("ALTER TABLE expenses ADD COLUMN flight_from TEXT NOT NULL DEFAULT ''");
@@ -209,7 +223,7 @@ async function migrate(client: Client): Promise<void> {
   // 1 = the trip page's map is switched off (for trips where it isn't useful).
   if (!haveTrip.has("hide_map")) await client.execute("ALTER TABLE trips ADD COLUMN hide_map INTEGER NOT NULL DEFAULT 0");
   // 1 = hidden: the trip and everything tied to it (expenses, estimates, to-dos,
-  // calendar, map, feeds) is left out everywhere until the admin passphrase is entered.
+  // calendar, map, feeds) is left out everywhere until it's unhidden on /admin.
   if (!haveTrip.has("hidden")) await client.execute("ALTER TABLE trips ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
   if (!haveTrip.has("doc")) {
     await client.execute("ALTER TABLE trips ADD COLUMN doc TEXT NOT NULL DEFAULT ''");
@@ -278,9 +292,9 @@ async function migrate(client: Client): Promise<void> {
   // runs 12 AM → midnight, so anything past the end of the day ends at 24.
   await client.batch(
     [
-      "UPDATE trip_events SET start_hour = 23.5 WHERE start_hour > 23.5",
+      "UPDATE trip_events SET start_hour = 23.75 WHERE start_hour > 23.75",
       "UPDATE trip_events SET end_hour = 24 WHERE end_hour > 24",
-      "UPDATE trip_events SET end_hour = start_hour + 0.5 WHERE end_hour <= start_hour",
+      "UPDATE trip_events SET end_hour = start_hour + 0.25 WHERE end_hour <= start_hour",
     ],
     "write"
   );

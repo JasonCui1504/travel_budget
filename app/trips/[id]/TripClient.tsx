@@ -27,11 +27,18 @@ import {
 } from "./Flights";
 import type { Flight } from "@/lib/queries";
 import EstimatedExpenses from "./EstimatedExpenses";
+import { coordsFrom, coordsLabel, looksLikePin } from "@/lib/coords";
 import TripDoc from "./TripDoc";
 import { AMBER, clock, deadline, loggedDay, RED, shortDate, shortMonth, STATUS, timeLabel, tzLabel, weatherLook } from "../plan";
 
 // Leaflet needs the browser, so the map loads client-side only.
 const TripMap = dynamic(() => import("../TripMap").then((m) => m.TripMap), {
+  ssr: false,
+  loading: () => <p className="text-sm text-faint">Loading map…</p>,
+});
+
+// The pin picker's map, likewise.
+const PinPicker = dynamic(() => import("./PinPicker"), {
   ssr: false,
   loading: () => <p className="text-sm text-faint">Loading map…</p>,
 });
@@ -55,14 +62,87 @@ function hourLabel(h: number) {
   return `${hh % 12 === 0 ? 12 : hh % 12} ${hh < 12 ? "AM" : "PM"}`;
 }
 
-/** 1.5 → "1h 30m", 0.5 → "30m", 2 → "2h". */
+/** 1.5 → "1h 30m", 0.25 → "15m", 2 → "2h". */
 function lengthLabel(h: number) {
   const min = Math.round(h * 60);
   return [Math.floor(min / 60) && `${Math.floor(min / 60)}h`, min % 60 && `${min % 60}m`].filter(Boolean).join(" ");
 }
 
-/** The calendar works in half hours: 0, 0.5, … 23.5. */
-const SLOTS = Array.from({ length: 48 }, (_, i) => i / 2);
+/** The calendar works in quarter hours: 0, 0.25, … 23.75. */
+const STEP = 0.25;
+const SLOTS = Array.from({ length: 24 / STEP }, (_, i) => i * STEP);
+/** An hour (9.75) as "09:45". */
+const hhmm = (h: number) => {
+  const min = Math.round(h * 60);
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+};
+
+/** How tall the calendar's hours are drawn, ×1 to ×4; kept per device. */
+const ZOOMS = [1, 1.5, 2, 3, 4];
+const ZOOM_KEY = "travel-calendar-zoom";
+function useZoom(): [number, (v: number) => void] {
+  const stored = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(ZOOM_KEY, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(ZOOM_KEY, cb);
+      };
+    },
+    () => {
+      try {
+        return Number(localStorage.getItem(ZOOM_KEY)) || 1;
+      } catch {
+        return 1;
+      }
+    },
+    () => 1
+  );
+  const set = (v: number) => {
+    try {
+      localStorage.setItem(ZOOM_KEY, String(v));
+    } catch {
+      // Private mode: the zoom lasts for this page only.
+    }
+    window.dispatchEvent(new Event(ZOOM_KEY));
+  };
+  return [ZOOMS.includes(stored) ? stored : 1, set];
+}
+
+/** How many days the calendar shows side by side: 1, 3, or 0 for the whole trip; kept per device. */
+const SPANS = [1, 3, 0];
+const SPAN_KEY = "travel-calendar-days";
+function useDaySpan(): [number, (v: number) => void] {
+  const stored = useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("storage", cb);
+      window.addEventListener(SPAN_KEY, cb);
+      return () => {
+        window.removeEventListener("storage", cb);
+        window.removeEventListener(SPAN_KEY, cb);
+      };
+    },
+    () => {
+      try {
+        return localStorage.getItem(SPAN_KEY) ?? "0";
+      } catch {
+        return "0";
+      }
+    },
+    () => "0"
+  );
+  const set = (v: number) => {
+    try {
+      localStorage.setItem(SPAN_KEY, String(v));
+    } catch {
+      // Private mode: the choice lasts for this page only.
+    }
+    window.dispatchEvent(new Event(SPAN_KEY));
+  };
+  const n = Number(stored);
+  return [SPANS.includes(n) ? n : 0, set];
+}
 
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
 
@@ -191,6 +271,15 @@ type Draft = {
   map_link: string;
   reservation_link: string;
   other_link: string;
+  /** The event's pin; null = find the location text instead. */
+  lat: number | null;
+  lng: number | null;
+  /** The pin came from a picked search result, so typing a different place drops it. */
+  pinAuto?: boolean;
+  /** The pin map is open in the form. */
+  pinOpen?: boolean;
+  /** Feedback while a pasted maps link is read. */
+  pinNote?: string;
   /** Transit only: a row per traveller (unset until the Transit status is picked). */
   flights?: FlightDraft[];
   /** The event had flights when opened, so saving without any clears them. */
@@ -199,6 +288,8 @@ type Draft = {
 
 /** A Google Maps search for a typed place, used when no map link was pasted. */
 const mapsSearch = (place: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+/** Google Maps at a pin (opens the app on phones). */
+const mapsAt = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 
 const emptyDraft = (date: string, start: number, end: number): Draft => ({
   date,
@@ -211,6 +302,8 @@ const emptyDraft = (date: string, start: number, end: number): Draft => ({
   map_link: "",
   reservation_link: "",
   other_link: "",
+  lat: null,
+  lng: null,
 });
 
 const blankDay = (date: string): TripDay => ({
@@ -302,9 +395,17 @@ export default function TripClient({
     /** False when no event has a location the forecast can use. */
     located: boolean;
   } | null>(null);
-  // Drag to pick a time span (new event), or drag an event's bottom edge (resize).
+  // Drag to pick a time span (new event), or drag an event's top or bottom edge (resize).
   const [drag, setDrag] = useState<{ date: string; anchor: number; cur: number } | null>(null);
-  const [resize, setResize] = useState<{ id: number; start: number; end: number } | null>(null);
+  const [resize, setResize] = useState<{ id: number; edge: "start" | "end"; start: number; end: number } | null>(null);
+  const [zoom, setZoom] = useZoom();
+  const [daySpan, setDaySpan] = useDaySpan();
+  // Drag an event's body to move it within its day or onto another day (Edit only).
+  // `grab` is where on the event it was picked up, in hours from its start.
+  const [move, setMove] = useState<{ id: number; date: string; start: number; dur: number; grab: number; moved: boolean } | null>(null);
+  const moveRef = useRef<typeof move>(null);
+  // A move ends with a click on the event; that click shouldn't open the editor.
+  const skipClick = useRef(false);
   const colRefs = useRef(new Map<string, HTMLDivElement>());
   const calendarRef = useRef<HTMLDivElement>(null);
   // On touch, a drag or resize starts only after the finger is held still (so scrolling in Edit
@@ -390,9 +491,8 @@ export default function TripClient({
           : deviceTz || tripTz;
   const converting = !!tripTz && !!viewTz && viewTz !== tripTz;
   const eventInstant = (date: string, hour: number) => {
-    const min = Math.round(Math.min(hour, 23.5) * 60);
-    const local = `${date}T${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
-    return instantOf(local, tripTz) + (hour >= 24 ? 1_800_000 : 0); // 24 = midnight, half an hour past 23:30
+    // 24 = midnight at the end of the day: an hour past 23:00.
+    return instantOf(`${date}T${hhmm(Math.min(hour, 23))}`, tripTz) + (hour >= 24 ? 3_600_000 : 0);
   };
 
   // Each flight is its own block at its real times; other events are converted
@@ -428,16 +528,25 @@ export default function TripClient({
   const inTrip = blocks.filter((b) => cols.includes(b.date));
   const outside = events.filter((e) => !inTrip.some((b) => b.id === e.id)).length;
 
+  // Which days are on screen: the phone's View shows one; otherwise 1, 3 or every day (the
+  // "days" switch). A window starts at `phoneDay` (the day in focus), kept inside the trip.
+  const phoneView = phone && !editing;
+  const span = phoneView ? 1 : daySpan ? Math.min(daySpan, cols.length) : cols.length;
+  const firstIdx = Math.max(0, Math.min(cols.indexOf(phoneDay), cols.length - span));
+  const shownCols = cols.slice(firstIdx, firstIdx + span);
+  const pageDays = (dir: number) => setPhoneDay(cols[Math.max(0, Math.min(cols.length - span, firstIdx + dir * span))]);
+
   // Edit shows the whole day. View uses the trip's chosen hours, or fits the events.
-  // On a phone (one day at a time) the hours fit that day's events, not the whole trip's.
-  const fitTo = phone && !editing ? inTrip.filter((b) => b.date === phoneDay) : inTrip;
+  // Showing only some days, the hours fit those days' events, not the whole trip's.
+  const fitTo = !editing && span < cols.length ? inTrip.filter((b) => shownCols.includes(b.date)) : inTrip;
   const autoFrom = Math.max(0, Math.floor(Math.min(7, ...fitTo.map((e) => e.start_hour))) - (fitTo.length ? 1 : 0));
   const autoTo = Math.min(24, Math.ceil(Math.max(22, ...fitTo.map((e) => e.end_hour))));
   // The trip's chosen view hours are in its own zone, so a converted view fits the events instead.
   const from = editing ? 0 : converting ? autoFrom : (trip.view_start_hour ?? autoFrom);
   const to = editing ? 24 : Math.max(from + 1, converting ? autoTo : (trip.view_end_hour ?? autoTo));
   const hours = Array.from({ length: to - from }, (_, i) => from + i);
-  const row = phone && !editing ? 48 : 36;
+  // Pixels per hour.
+  const row = (phone && !editing ? 48 : 36) * zoom;
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -459,7 +568,8 @@ export default function TripClient({
 
   async function saveEvent() {
     if (!draft) return;
-    const { idea_id, flights, hadFlights, ...body } = { ...draft, trip_id: trip.id };
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { idea_id, flights, hadFlights, pinAuto, pinOpen, pinNote, ...body } = { ...draft, trip_id: trip.id };
     const chosen = draft.status === "transit" ? (flights ?? []).filter((f) => f.on) : [];
     let eventId = draft.id;
     const ok = await run(async () => {
@@ -467,11 +577,25 @@ export default function TripClient({
       else eventId = (await api<{ id: number }>("events", "POST", body)).id;
       // Flights move the event to their times (in the trip's zone) on the server.
       if (chosen.length || hadFlights) await api(`events/${eventId}/flights`, "PUT", { flights: chosen });
-      if (idea_id) await api(`ideas/${idea_id}`, "DELETE");
+      // The idea lives on as the event, so it skips the bin.
+      if (idea_id) await api(`ideas/${idea_id}?bin=0`, "DELETE");
     });
     if (ok) setDraft(null);
     // The event was created but its flights were refused: keep editing that event, not a new one.
     else if (eventId && !draft.id) setDraft({ ...draft, id: eventId });
+  }
+
+  /** A maps link or coordinates typed/pasted into the Location box: becomes the pin (the link also the map link). */
+  async function pinFromText(text: string) {
+    const t = text.trim();
+    const link = /^https?:\/\//i.test(t) ? t : "";
+    setDraft((d) => d && { ...d, location: "", map_link: d.map_link || link, pinNote: link ? "Reading the link…" : "" });
+    const p = await coordsFrom(t);
+    if (!p) {
+      setDraft((d) => d && { ...d, pinOpen: true, pinNote: "Couldn't read a location from that link: drop a pin instead." });
+      return;
+    }
+    setDraft((d) => d && { ...d, lat: p.lat, lng: p.lng, pinAuto: false, pinNote: "", location: d.location || p.name || "" });
   }
 
   /** Saves just the changed fields of one day. */
@@ -517,12 +641,81 @@ export default function TripClient({
     );
   }
 
-  /** The hour under the pointer in a day column, clamped to the grid. */
+  /** The quarter hour under the pointer in a day column, clamped to the grid. */
   function hourAt(date: string, clientY: number) {
     const el = colRefs.current.get(date);
     if (!el) return from;
     const y = clientY - el.getBoundingClientRect().top;
-    return Math.max(from, Math.min(to - 0.5, from + Math.floor((y / row) * 2) / 2));
+    return Math.max(from, Math.min(to - STEP, from + Math.floor(y / row / STEP) * STEP));
+  }
+
+  /** Start dragging an event's top or bottom edge. */
+  function startResize(ev: React.PointerEvent, date: string, r: NonNullable<typeof resize>) {
+    ev.stopPropagation();
+    const col = colRefs.current.get(date);
+    if (col) pressThen(ev, col, () => setResize(r));
+  }
+
+  /** The quarter-hour line nearest the pointer (for an edge being dragged), clamped to the grid. */
+  function edgeAt(date: string, clientY: number) {
+    const el = colRefs.current.get(date);
+    if (!el) return from;
+    const y = clientY - el.getBoundingClientRect().top;
+    return Math.max(from, Math.min(to, from + Math.round(y / row / STEP) * STEP));
+  }
+
+  /** The day column under the pointer, if any. */
+  function columnAt(clientX: number) {
+    for (const [d, el] of colRefs.current) {
+      if (!el.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      if (clientX >= r.left && clientX < r.right) return d;
+    }
+    return null;
+  }
+
+  /** Pick an event up and follow the pointer (across days too) until it's let go, then save where it landed. */
+  function startMove(ev: React.PointerEvent, e: TripEvent, d: string) {
+    const pointerId = ev.pointerId;
+    const x0 = ev.clientX;
+    const y0 = ev.clientY;
+    const set = (m: typeof move) => {
+      moveRef.current = m;
+      setMove(m);
+    };
+    const onMove = (pe: PointerEvent) => {
+      const cur = moveRef.current;
+      if (pe.pointerId !== pointerId || !cur) return;
+      // A mouse needs to travel a little first, so a plain click still opens the event.
+      if (!cur.moved && Math.hypot(pe.clientX - x0, pe.clientY - y0) < 5) return;
+      const day = columnAt(pe.clientX) ?? cur.date;
+      const start = Math.max(0, Math.min(24 - cur.dur, hourAt(day, pe.clientY) - cur.grab));
+      if (cur.moved && day === cur.date && start === cur.start) return;
+      set({ ...cur, moved: true, date: day, start });
+    };
+    const finish = (save: boolean) => (pe: PointerEvent) => {
+      if (pe.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      gesture.current = false;
+      const cur = moveRef.current;
+      set(null);
+      if (!cur?.moved) return;
+      skipClick.current = true;
+      if (save && (cur.date !== e.date || cur.start !== e.start_hour))
+        run(() =>
+          api(`events/${e.id}`, "PUT", { ...e, trip_id: trip.id, date: cur.date, start_hour: cur.start, end_hour: cur.start + cur.dur })
+        );
+    };
+    const up = finish(true);
+    const cancel = finish(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    const dur = e.end_hour - e.start_hour;
+    // A held finger lifts the event straight away, so it's clear the drag has begun.
+    set({ id: e.id, date: d, start: e.start_hour, dur, grab: hourAt(d, y0) - e.start_hour, moved: ev.pointerType === "touch" });
   }
 
   function openEditor(e: TripEvent) {
@@ -540,6 +733,8 @@ export default function TripClient({
       map_link: e.map_link,
       reservation_link: e.reservation_link,
       other_link: e.other_link,
+      lat: e.lat,
+      lng: e.lng,
       flights: e.flights.length ? flightDrafts(people, e.flights, e.date, e.start_hour, e.end_hour) : undefined,
       hadFlights: e.flights.length > 0,
     });
@@ -560,8 +755,12 @@ export default function TripClient({
 
   /** One day's column of hours with its events; shared by the grid and the phone day view. */
   function dayColumn(d: string) {
-    const placed = layout(inTrip.filter((e) => e.date === d));
-    const sel = drag && drag.date === d ? { a: Math.min(drag.anchor, drag.cur), b: Math.max(drag.anchor, drag.cur) + 0.5 } : null;
+    // An event being moved is drawn where it would land.
+    const shown = move?.moved
+      ? inTrip.map((b) => (b.id === move.id && !b.seg ? { ...b, date: move.date, start_hour: move.start, end_hour: move.start + move.dur } : b))
+      : inTrip;
+    const placed = layout(shown.filter((e) => e.date === d));
+    const sel = drag && drag.date === d ? { a: Math.min(drag.anchor, drag.cur), b: Math.max(drag.anchor, drag.cur) + STEP } : null;
     return (
       <div
         ref={(el) => {
@@ -590,9 +789,9 @@ export default function TripClient({
           let h = hourAt(d, ev.clientY);
           // Dropped on a calendar shown in another zone: store it in the trip's zone.
           if (converting) {
-            const c = wallClock(instantOf(`${d}T${String(h).padStart(2, "0")}:00`, viewTz), tripTz);
+            const c = wallClock(instantOf(`${d}T${hhmm(h)}`, viewTz), tripTz);
             day = c.date;
-            h = c.hour + (c.minute >= 30 ? 0.5 : 0);
+            h = c.hour + Math.floor(c.minute / 15) * STEP;
           }
           setDraft({ ...emptyDraft(day, h, Math.min(24, h + 1)), title: idea.text, idea_id: idea.id });
         }}
@@ -607,9 +806,12 @@ export default function TripClient({
           } else if (drag && drag.date === d) {
             const h = hourAt(d, ev.clientY);
             if (h !== drag.cur) setDrag({ ...drag, cur: h });
-          } else if (resize) {
-            const end = Math.max(resize.start + 0.5, Math.min(24, hourAt(d, ev.clientY) + 0.5));
+          } else if (resize?.edge === "end") {
+            const end = Math.max(resize.start + STEP, Math.min(24, edgeAt(d, ev.clientY)));
             if (end !== resize.end) setResize({ ...resize, end });
+          } else if (resize) {
+            const start = Math.min(resize.end - STEP, Math.max(0, edgeAt(d, ev.clientY)));
+            if (start !== resize.start) setResize({ ...resize, start });
           }
         }}
         // The browser took the touch over (e.g. it began scrolling): drop the half-made gesture.
@@ -624,20 +826,30 @@ export default function TripClient({
           gesture.current = false;
           if (drag && drag.date === d) {
             const a = Math.min(drag.anchor, drag.cur);
-            const b = Math.max(drag.anchor, drag.cur) + 0.5;
+            const b = Math.max(drag.anchor, drag.cur) + STEP;
             setDrag(null);
             setDraft(emptyDraft(d, a, b));
           } else if (resize) {
             const r = resize;
             setResize(null);
             const e = events.find((x) => x.id === r.id);
-            if (e && e.end_hour !== r.end) run(() => api(`events/${r.id}`, "PUT", { ...e, trip_id: trip.id, end_hour: r.end }));
+            if (e && (e.start_hour !== r.start || e.end_hour !== r.end))
+              run(() => api(`events/${r.id}`, "PUT", { ...e, trip_id: trip.id, start_hour: r.start, end_hour: r.end }));
           }
         }}
       >
         {hours.map((h) => (
           <div key={h} className="border-t border-line/60" style={{ height: row }}>
-            <div className="h-1/2 border-b border-dashed border-line/40" />
+            {row >= 64 ? (
+              // Zoomed in far enough to show quarter-hour lines too.
+              <>
+                <div className="h-1/4 border-b border-dotted border-line/30" />
+                <div className="h-1/4 border-b border-dashed border-line/40" />
+                <div className="h-1/4 border-b border-dotted border-line/30" />
+              </>
+            ) : (
+              <div className="h-1/2 border-b border-dashed border-line/40" />
+            )}
           </div>
         ))}
         {dropAt?.date === d && (
@@ -657,28 +869,41 @@ export default function TripClient({
           </div>
         )}
         {placed.map(({ e, lane, lanes }) => {
-          const end = resize?.id === e.id ? resize.end : e.end_hour;
-          if (end <= from || e.start_hour >= to) return null;
+          const sized = resize && resize.id === e.id && !e.seg ? resize : null;
+          const start = sized ? sized.start : e.start_hour;
+          const end = sized ? sized.end : e.end_hour;
+          if (end <= from || start >= to) return null;
           const s = STATUS[e.status] ?? STATUS.none;
-          const top = (Math.max(e.start_hour, from) - from) * row;
-          const height = (Math.min(end, to) - Math.max(e.start_hour, from)) * row;
+          const top = (Math.max(start, from) - from) * row;
+          const height = (Math.min(end, to) - Math.max(start, from)) * row;
           const hasLinks = LINKS.some((l) => e[l.key]);
           const seg = e.seg;
+          const lifted = !seg && move?.moved && move.id === e.id;
           return (
             <div
               key={seg ? `${e.id}-${seg.flight.id}-${seg.part}` : e.id}
               role="button"
               tabIndex={0}
-              onPointerDown={(ev) => ev.stopPropagation()}
+              onPointerDown={(ev) => {
+                ev.stopPropagation();
+                skipClick.current = false;
+                // Flights set their event's times, so only plain events can be dragged.
+                if (!editing || seg || ev.button !== 0) return;
+                const orig = events.find((x) => x.id === e.id);
+                if (orig) pressThen(ev, ev.currentTarget, () => startMove(ev, orig, d));
+              }}
               // A flight block is a slice of its event: open the event itself.
-              onClick={() => openEvent(e.id)}
+              onClick={() => {
+                if (skipClick.current) skipClick.current = false;
+                else openEvent(e.id);
+              }}
               onKeyDown={(ev) => ev.key === "Enter" && openEvent(e.id)}
               title={
                 seg
                   ? `${personName(seg.flight.person_id)}: ${seg.flight.from_code} ${timeOf(seg.flight.depart)} → ${seg.flight.to_code} ${timeOf(seg.flight.arrive)}${dayShift(seg.flight)} (local times) · ${e.title}`
                   : [e.title, e.location].filter(Boolean).join(" · ")
               }
-              className={`absolute flex cursor-pointer flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
+              className={`absolute flex ${editing && !seg ? (lifted ? "z-20 cursor-grabbing opacity-90 ring-2 ring-accent" : "cursor-grab") : "cursor-pointer"} flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
                 phone && !editing ? "text-[13px]" : "text-xs"
               }`}
               style={{
@@ -695,30 +920,37 @@ export default function TripClient({
               ) : height > row ? (
                 <>
                   <span className="text-[11px] opacity-70">
-                    {timeLabel(e.start_hour)}–{timeLabel(end)}
+                    {timeLabel(start)}–{timeLabel(end)}
                     {hasLinks && " · 🔗"}
                   </span>
                   <span>{e.title}</span>
-                  {e.location && <span className="truncate text-[11px] opacity-80">📍 {e.location}</span>}
+                  {(e.location || e.lat != null) && (
+                    <span className="truncate text-[11px] opacity-80">📍 {e.location || "Pinned spot"}</span>
+                  )}
                 </>
               ) : (
                 // One-hour blocks: time and title share a line so the title isn't cut off.
                 <span className="truncate">
-                  <span className="opacity-70">{timeLabel(e.start_hour)}{hasLinks && " 🔗"} · </span>
+                  <span className="opacity-70">{timeLabel(start)}{hasLinks && " 🔗"} · </span>
                   {e.title}
                 </span>
               )}
               {editing && !seg && (
-                <span
-                  aria-label="Drag to resize"
-                  onPointerDown={(ev) => {
-                    ev.stopPropagation();
-                    const col = colRefs.current.get(d);
-                    if (col) pressThen(ev, col, () => setResize({ id: e.id, start: e.start_hour, end: e.end_hour }));
-                  }}
-                  onClick={(ev) => ev.stopPropagation()}
-                  className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize hover:bg-black/15"
-                />
+                // Grab the top edge to change when it starts, the bottom edge to change when it ends.
+                <>
+                  <span
+                    aria-label="Drag to change the start"
+                    onPointerDown={(ev) => startResize(ev, d, { id: e.id, edge: "start", start: e.start_hour, end: e.end_hour })}
+                    onClick={(ev) => ev.stopPropagation()}
+                    className={`absolute inset-x-0 top-0 cursor-ns-resize hover:bg-black/15 ${height < 24 ? "h-1" : "h-2"}`}
+                  />
+                  <span
+                    aria-label="Drag to change the end"
+                    onPointerDown={(ev) => startResize(ev, d, { id: e.id, edge: "end", start: e.start_hour, end: e.end_hour })}
+                    onClick={(ev) => ev.stopPropagation()}
+                    className={`absolute inset-x-0 bottom-0 cursor-ns-resize hover:bg-black/15 ${height < 24 ? "h-1" : "h-2"}`}
+                  />
+                </>
               )}
             </div>
           );
@@ -855,7 +1087,7 @@ export default function TripClient({
   const dayHasDetails = (d: string) => Object.values(filled(dayInfo.get(d) ?? blankDay(d))).some(Boolean);
   /** The day-details rows on the desktop grid, one per section so each lines up across days: all in Edit, in View only those some day uses. */
   const detailRows = (["stay", "car", "notes", "meals"] as DaySection[]).filter(
-    (k) => editing || dates.some((d) => filled(dayInfo.get(d) ?? blankDay(d))[k])
+    (k) => editing || shownCols.some((d) => dates.includes(d) && filled(dayInfo.get(d) ?? blankDay(d))[k])
   );
 
   /**
@@ -1171,7 +1403,7 @@ export default function TripClient({
           <button
             className={`${row} text-red-400`}
             onClick={async () => {
-              if (!confirm(`Delete "${trip.name}" and its whole calendar? Expenses stay in the budget, unlinked.`)) return;
+              if (!confirm(`Delete "${trip.name}" and its whole calendar? It goes to the Bin, where you can restore it. Expenses stay in the budget, unlinked.`)) return;
               if (await run(() => api(`trips/${trip.id}`, "DELETE"))) router.push("/trips");
             }}
           >
@@ -1179,7 +1411,7 @@ export default function TripClient({
           </button>
           {editing && (
             <p className="border-t border-line px-3 pb-1 pt-2 text-[11px] leading-snug text-faint">
-              Tip: drag down a day to add an event, drag an event&apos;s bottom edge to resize, click one to edit.
+              Tip: drag down a day to add an event, drag an event to move it (to another day too), drag its top or bottom edge to change its times, click one to edit.
             </p>
           )}
         </div>
@@ -1187,7 +1419,6 @@ export default function TripClient({
     );
   }
 
-  const phoneView = phone && !editing;
   const dayIdx = cols.indexOf(phoneDay);
 
   return (
@@ -1230,10 +1461,7 @@ export default function TripClient({
           </form>
         ) : (
           <div className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-4">
-            <h1 className="text-xl font-medium text-prose">
-              {trip.name}
-              {trip.hidden && <span className="ml-2 align-middle text-xs font-normal text-faint">hidden</span>}
-            </h1>
+            <h1 className="text-xl font-medium text-prose">{trip.name}</h1>
             <span className="text-sm text-faint">
               {dayLabel(trip.start_date)} – {dayLabel(trip.end_date)} · {dates.length} days
               {tripTz && editing && <span title="Times are entered in the trip's time zone"> · {tzLabel(tripTz)}</span>}
@@ -1242,6 +1470,47 @@ export default function TripClient({
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {!phoneView && cols.length > 1 && (
+            <div className="flex rounded border border-line p-0.5" role="group" aria-label="Days shown">
+              {SPANS.filter((n) => n < cols.length).map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setDaySpan(n)}
+                  title={n ? `Show ${n} day${n === 1 ? "" : "s"} at a time` : "Show every day"}
+                  className={`rounded px-2.5 py-1 text-xs transition-colors ${daySpan === n || (n === 0 && span === cols.length) ? "bg-lift text-prose" : "text-faint hover:text-subtle"}`}
+                >
+                  {n ? `${n}d` : "All"}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center rounded border border-line text-sm leading-none text-subtle" role="group" aria-label="Calendar zoom">
+            <button
+              onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])}
+              disabled={zoom === ZOOMS[0]}
+              aria-label="Zoom out"
+              title="Zoom out"
+              className="px-2.5 py-1.5 transition-colors hover:text-prose disabled:opacity-30"
+            >
+              −
+            </button>
+            <button
+              onClick={() => setZoom(1)}
+              title="Reset zoom"
+              className="min-w-10 px-1 py-1.5 text-center text-xs tabular-nums transition-colors hover:text-prose"
+            >
+              {zoom}×
+            </button>
+            <button
+              onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)])}
+              disabled={zoom === ZOOMS[ZOOMS.length - 1]}
+              aria-label="Zoom in"
+              title="Zoom in"
+              className="px-2.5 py-1.5 transition-colors hover:text-prose disabled:opacity-30"
+            >
+              +
+            </button>
+          </div>
           <div className="flex rounded border border-line p-0.5">
             {(["view", "edit"] as const).map((m) => (
               <button
@@ -1339,18 +1608,42 @@ export default function TripClient({
           </div>
         </div>
       ) : (
-        /* Desktop (and editing on any screen): every day side by side */
+        /* Desktop (and editing on any screen): the shown days side by side */
+        <div className="flex flex-col gap-2">
+        {span < cols.length && (
+          <div className="flex items-center justify-between">
+            <button className="px-2 py-0.5 text-2xl leading-none text-faint hover:text-prose disabled:opacity-30" disabled={firstIdx <= 0} onClick={() => pageDays(-1)} aria-label="Earlier days">
+              ‹
+            </button>
+            <span className="text-center text-sm text-subtle">
+              {span === 1 ? dayLabel(shownCols[0], true) : `${dayLabel(shownCols[0])} – ${dayLabel(shownCols[span - 1])}`}
+              <span className="ml-2 text-xs text-faint">
+                {dates.includes(shownCols[0])
+                  ? `day ${dates.indexOf(shownCols[0]) + 1}${span > 1 ? `–${dates.indexOf(shownCols[0]) + span}` : ""} of ${dates.length}`
+                  : ""}
+              </span>
+            </span>
+            <button
+              className="px-2 py-0.5 text-2xl leading-none text-faint hover:text-prose disabled:opacity-30"
+              disabled={firstIdx >= cols.length - span}
+              onClick={() => pageDays(1)}
+              aria-label="Later days"
+            >
+              ›
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-          <div className="grid" style={{ gridTemplateColumns: `56px repeat(${cols.length}, minmax(${editing ? 150 : 140}px, 1fr))` }}>
+          <div className="grid" style={{ gridTemplateColumns: `56px repeat(${shownCols.length}, minmax(${editing ? 150 : 140}px, 1fr))` }}>
             <div className="sticky left-0 z-10 border-b border-line bg-surface" />
-            {cols.map((d) => (
+            {shownCols.map((d) => (
               <div key={d} className="border-b border-l border-line px-2 py-2 text-center text-xs text-subtle">
                 {dayLabel(d)}
                 <span className="mt-0.5 block min-h-4 text-[11px] leading-snug text-faint">{weatherLine(d)}</span>
               </div>
             ))}
             <div className="sticky left-0 z-10 bg-surface">{hourGutter}</div>
-            {cols.map((d) => (
+            {shownCols.map((d) => (
               <div key={d} className="border-l border-line">
                 {dayColumn(d)}
               </div>
@@ -1361,7 +1654,7 @@ export default function TripClient({
                 <div className="sticky left-0 z-10 flex items-start justify-end border-t border-line bg-surface px-1.5 py-2 text-right text-[10px] uppercase tracking-wide text-faint">
                   {k === "car" ? "Car" : SECTION_LABEL[k]}
                 </div>
-                {cols.map((d) => (
+                {shownCols.map((d) => (
                   <div key={d} className="border-l border-t border-line p-2">
                     {dates.includes(d) ? dayDetails(d, false, k) : null}
                   </div>
@@ -1369,6 +1662,7 @@ export default function TripClient({
               </Fragment>
             ))}
           </div>
+        </div>
         </div>
       )}
       </div>
@@ -1388,7 +1682,7 @@ export default function TripClient({
         </div>
         {!trip.hide_map && (
           <>
-            <TripMap tripId={trip.id} dates={dates} />
+            <TripMap tripId={trip.id} dates={dates} tripName={trip.name} />
             <label className="mt-3 flex w-fit items-center gap-2 text-xs text-subtle">
               <input type="checkbox" checked={trip.show_route} disabled={busy} onChange={(e) => run(() => putTrip({ show_route: e.target.checked }))} />
               Show this route on the Trips page map
@@ -1527,14 +1821,14 @@ export default function TripClient({
                   {!viewing.flights.length && ` · ${viewingTimes(viewing)}`}
                   {viewing.status !== "none" && ` · ${STATUS[viewing.status].label}`}
                 </p>
-                {viewing.location && (
+                {(viewing.location || viewing.lat != null) && (
                   <a
-                    href={viewing.map_link || mapsSearch(viewing.location)}
+                    href={viewing.map_link || (viewing.lat != null && viewing.lng != null ? mapsAt(viewing.lat, viewing.lng) : mapsSearch(viewing.location))}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="mt-1 inline-block text-sm text-subtle underline decoration-line underline-offset-2 hover:text-prose [overflow-wrap:anywhere]"
                   >
-                    📍 {viewing.location}
+                    📍 {viewing.location || "Pinned spot"}
                   </a>
                 )}
               </div>
@@ -1620,11 +1914,59 @@ export default function TripClient({
               e.preventDefault();
               saveEvent();
             }}
-            className="flex max-h-[90vh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-surface p-5"
+            className="flex max-h-[90vh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-surface p-5 [&>*]:shrink-0"
           >
             <h3 className="text-sm font-medium text-prose">{draft.id ? "Edit event" : "New event"}</h3>
             <input autoFocus required placeholder="What's happening?" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className={inputCls} />
-            <LocationInput value={draft.location} onChange={(location) => setDraft({ ...draft, location })} tripId={trip.id} />
+            <LocationInput
+              value={draft.location}
+              tripId={trip.id}
+              placeholder="📍 Location — search a place or address, or paste a Google Maps link"
+              onChange={(location) => {
+                if (looksLikePin(location)) {
+                  pinFromText(location);
+                  return;
+                }
+                // Typing a different place drops a pin that came from an earlier search pick.
+                setDraft((d) => d && { ...d, location, ...(d.pinAuto ? { lat: null, lng: null, pinAuto: false } : {}) });
+              }}
+              onPlace={(p) =>
+                p.lat != null && p.lng != null && setDraft((d) => d && { ...d, location: p.value, lat: p.lat!, lng: p.lng!, pinAuto: true })
+              }
+            />
+            <div className="-mt-1 flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint">
+                {draft.lat != null && draft.lng != null ? (
+                  <>
+                    <span title="The map, weather and directions use this exact spot">
+                      📌 Pinned at{" "}
+                      <a href={mapsAt(draft.lat, draft.lng)} target="_blank" rel="noopener noreferrer" className="text-subtle underline decoration-line underline-offset-2 hover:text-prose">
+                        {coordsLabel({ lat: draft.lat, lng: draft.lng })}
+                      </a>
+                    </span>
+                    <button type="button" className="hover:text-prose" onClick={() => setDraft({ ...draft, pinOpen: !draft.pinOpen })}>
+                      {draft.pinOpen ? "done" : "move pin"}
+                    </button>
+                    <button type="button" className="hover:text-prose" onClick={() => setDraft({ ...draft, lat: null, lng: null, pinAuto: false })}>
+                      remove pin
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="hover:text-prose" onClick={() => setDraft({ ...draft, pinOpen: !draft.pinOpen })}>
+                    {draft.pinOpen ? "▾ hide map" : "📌 Can't find it? Drop a pin on the map"}
+                  </button>
+                )}
+                {draft.pinNote && <span className="text-[#e0a63a]">{draft.pinNote}</span>}
+              </div>
+              {draft.pinOpen && (
+                <PinPicker
+                  tripId={trip.id}
+                  value={draft.lat != null && draft.lng != null ? { lat: draft.lat, lng: draft.lng } : null}
+                  near={null}
+                  onChange={(p) => setDraft((d) => d && { ...d, lat: p?.lat ?? null, lng: p?.lng ?? null, pinAuto: false })}
+                />
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               <select value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} className={inputCls}>
                 {[...new Set([...dates, draft.date])].map((d) => (
@@ -1637,7 +1979,7 @@ export default function TripClient({
                 value={draft.start_hour}
                 onChange={(e) => {
                   const s = Number(e.target.value);
-                  setDraft({ ...draft, start_hour: s, end_hour: Math.max(draft.end_hour, s + 0.5) });
+                  setDraft({ ...draft, start_hour: s, end_hour: Math.max(draft.end_hour, s + STEP) });
                 }}
                 className={inputCls}
               >
@@ -1649,7 +1991,7 @@ export default function TripClient({
               </select>
               <span className="self-center text-faint">to</span>
               <select value={draft.end_hour} onChange={(e) => setDraft({ ...draft, end_hour: Number(e.target.value) })} className={inputCls}>
-                {SLOTS.map((h) => h + 0.5)
+                {SLOTS.map((h) => h + STEP)
                   .filter((h) => h > draft.start_hour)
                   .map((h) => (
                     <option key={h} value={h}>
@@ -1660,7 +2002,7 @@ export default function TripClient({
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-faint">
               Takes
-              {[0.5, 1, 1.5, 2, 3, 4, 6, 8].map((n) => {
+              {[0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8].map((n) => {
                 const on = draft.end_hour - draft.start_hour === n;
                 return (
                   <button

@@ -7,9 +7,10 @@ import { api } from "./api";
 const LINKS = [
   { href: "/", label: "Budget" },
   { href: "/trips", label: "Trips" },
+  { href: "/trash", label: "Bin" },
 ];
 
-export default function Header({ user, admin = false }: { user: string; admin?: boolean }) {
+export default function Header({ user }: { user: string }) {
   const path = usePathname();
   async function signOut() {
     await api("auth", "DELETE");
@@ -35,24 +36,6 @@ export default function Header({ user, admin = false }: { user: string; admin?: 
         })}
       </nav>
       <span className="ml-auto text-xs text-faint">
-        {admin && (
-          <>
-            <Link href="/admin" className="text-accent hover:text-prose">
-              admin unlocked
-            </Link>{" "}
-            ·{" "}
-            <button
-              onClick={async () => {
-                await api("admin", "DELETE");
-                window.location.reload();
-              }}
-              className="hover:text-prose"
-            >
-              lock
-            </button>{" "}
-            ·{" "}
-          </>
-        )}
         signed in as <span className="text-subtle">{user}</span> ·{" "}
         <button onClick={signOut} className="hover:text-prose">
           sign out

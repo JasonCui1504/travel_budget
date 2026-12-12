@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireUser } from "./auth";
 import { getTravelDb } from "./db";
+import { deleteToBin } from "./trash";
 
 type Field = {
   name: string;
@@ -130,9 +131,12 @@ export function makeCrud(
     if ("response" in auth) return auth.response;
     const id = Number((await ctx.params).id);
     if (!Number.isInteger(id) || id <= 0) return bad("Invalid id");
+    // Deleted rows go to the bin (lib/trash.ts), never straight to oblivion.
+    // ?bin=0 is only for rows that live on elsewhere (an idea scheduled onto the calendar).
+    const skipBin = request.nextUrl.searchParams.get("bin") === "0";
     return write(`DELETE ${table} ${id}`, async () => {
-      const db = await getTravelDb();
-      await db.execute({ sql: `DELETE FROM ${table} WHERE id = ?`, args: [id] });
+      if (skipBin) await (await getTravelDb()).execute({ sql: `DELETE FROM ${table} WHERE id = ?`, args: [id] });
+      else await deleteToBin(table, id, auth.user);
       return Response.json({ ok: true });
     });
   }
