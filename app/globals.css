@@ -309,3 +309,75 @@ body {
   text-align: center;
   vertical-align: 0.08em;
 }
+.pv-weather {
+  float: right;
+  margin-left: 0.6em;
+  padding-top: 0.15em;
+  color: #555;
+  font-size: 0.78em;
+  font-weight: 400;
+}
+.pv-range {
+  color: #111;
+}
+/* The pre-trip checklist: a ruled box above the days. */
+.pv-check {
+  margin-bottom: 0.8em;
+  padding: 0.4em 0.6em 0.5em;
+  border: 0.75pt solid #111;
+  border-radius: 3px;
+  break-inside: avoid;
+}
+.pv-check h2 {
+  font-size: 1.12em;
+  font-weight: 600;
+  margin-bottom: 0.2em;
+}
+.pv-check h3 {
+  font-size: 0.92em;
+  font-weight: 600;
+  margin-bottom: 0.1em;
+  color: #333;
+}
+/* The lists flow across columns, so a long one doesn't leave the others' space empty. */
+.pv-check-cols {
+  column-width: 15em;
+  column-gap: 1.2em;
+}
+.pv-check-cols > div {
+  margin-bottom: 0.35em;
+}
+.pv-check h3 {
+  break-after: avoid;
+}
+.pv-check li {
+  display: flex;
+  gap: 0.4em;
+  font-size: 0.95em;
+  line-height: 1.35;
+  break-inside: avoid;
+}
+.pv-box {
+  flex: none;
+  width: 0.8em;
+  height: 0.8em;
+  margin-top: 0.2em;
+  border: 0.75pt solid #333;
+  border-radius: 1px;
+}
+.pv-dot {
+  flex: none;
+  width: 0.8em;
+  text-align: center;
+}
+/* "Each day on its own page". */
+.pv-new-page {
+  break-before: page;
+}
+@media screen {
+  .pv-new-page {
+    margin-top: 1.2em;
+    padding-top: 1.2em;
+    border-top: 1pt dashed #bbb;
+  }
+}
