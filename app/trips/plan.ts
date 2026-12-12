@@ -1,8 +1,19 @@
 // Small helpers shared by the Trips page and each trip's page.
 
+import type { EventStatus } from "@/lib/db";
+
 export const RED = "#e66767";
 export const AMBER = "#e0a63a";
 export const GREEN = "#17a06b";
+
+// The sheet's legend colours, with dark text from the same family.
+export const STATUS: Record<EventStatus, { label: string; bg: string; fg: string }> = {
+  none: { label: "No status", bg: "#2a3a31", fg: "#deeade" },
+  unnecessary: { label: "Booking unnecessary", bg: "#D9D2E9", fg: "#26215C" },
+  not_booked: { label: "Not booked", bg: "#FCE5CD", fg: "#4A1B0C" },
+  booked: { label: "Booked", bg: "#D9EAD3", fg: "#173404" },
+  transit: { label: "Transit", bg: "#C9DAF8", fg: "#042C53" },
+};
 
 /** Whole days from `today` to `date` (both YYYY-MM-DD); negative = past. */
 export function daysUntil(date: string, today: string): number {
