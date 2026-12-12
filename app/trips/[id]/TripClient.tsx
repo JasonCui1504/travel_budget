@@ -28,7 +28,7 @@ import {
 import type { Flight } from "@/lib/queries";
 import EstimatedExpenses from "./EstimatedExpenses";
 import TripDoc from "./TripDoc";
-import { AMBER, clock, deadline, loggedDay, RED, shortDate, shortMonth, timeLabel, tzLabel, weatherLook } from "../plan";
+import { AMBER, clock, deadline, loggedDay, RED, shortDate, shortMonth, STATUS, timeLabel, tzLabel, weatherLook } from "../plan";
 
 // Leaflet needs the browser, so the map loads client-side only.
 const TripMap = dynamic(() => import("../TripMap").then((m) => m.TripMap), {
@@ -38,14 +38,6 @@ const TripMap = dynamic(() => import("../TripMap").then((m) => m.TripMap), {
 
 type WeatherDay = { place: string; weather?: DayWeather; later?: string } | null;
 
-// The sheet's legend colours, with dark text from the same family.
-const STATUS: Record<EventStatus, { label: string; bg: string; fg: string }> = {
-  none: { label: "No status", bg: "#2a3a31", fg: "#deeade" },
-  unnecessary: { label: "Booking unnecessary", bg: "#D9D2E9", fg: "#26215C" },
-  not_booked: { label: "Not booked", bg: "#FCE5CD", fg: "#4A1B0C" },
-  booked: { label: "Booked", bg: "#D9EAD3", fg: "#173404" },
-  transit: { label: "Transit", bg: "#C9DAF8", fg: "#042C53" },
-};
 const LINKS = [
   { key: "map_link", label: "Map", icon: "📍" },
   { key: "reservation_link", label: "Reservation", icon: "🎟" },
@@ -1125,6 +1117,9 @@ export default function TripClient({
           <p className="px-3 pb-1 text-[11px] leading-snug text-faint">Keeps in sync with changes. Anyone with the link can see the itinerary.</p>
 
           <p className={head}>Trip</p>
+          <Link className={row} href={`/trips/${trip.id}/print`} onClick={close}>
+            Print / save as PDF
+          </Link>
           <button
             className={row}
             onClick={() => {
