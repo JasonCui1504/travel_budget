@@ -275,3 +275,37 @@ body {
     border-radius: 0;
   }
 }
+.pv-map-wrap {
+  margin: 0.15em 0 0.3em;
+  break-inside: avoid;
+}
+.pv-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 0.5pt solid #bbb;
+  border-radius: 2px;
+}
+/* One wide column: the map sits beside the day's events instead of above them. */
+.pv-cols-1 .pv-map-wrap {
+  float: right;
+  width: 46%;
+  margin: 0.1em 0 0.4em 1em;
+}
+.pv-cols-1 .pv-day {
+  display: flow-root;
+}
+.pv-badge {
+  display: inline-block;
+  min-width: 1.35em;
+  margin-right: 0.3em;
+  padding: 0 0.25em;
+  border-radius: 999px;
+  background: #111;
+  color: #fff;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1.35em;
+  text-align: center;
+  vertical-align: 0.08em;
+}

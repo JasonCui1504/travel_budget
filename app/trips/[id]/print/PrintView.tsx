@@ -6,6 +6,7 @@ import type { EventStatus } from "@/lib/db";
 import type { Flight, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import { STATUS, tzLabel } from "../../plan";
 import { dayShift, flightLength, timeOf } from "../Flights";
+import DayMap, { dayStops, StopBadge, stopNumber, useTripMap } from "./DayMap";
 
 // A compact itinerary for paper / PDF. Unlike the hourly calendar, every event
 // gets its own line however short it is, so a 15-minute stop prints as clearly
@@ -104,6 +105,8 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
   const [showNotes, setShowNotes] = useState(true);
   const [showIdeas, setShowIdeas] = useState(false);
   const [showDoc, setShowDoc] = useState(false);
+  const [showMaps, setShowMaps] = useState(!trip.hide_map);
+  const map = useTripMap(trip.id, showMaps);
 
   // Every trip day, plus any day an event sits on outside the trip's dates.
   const dates = [...new Set([...datesBetween(trip.start_date, trip.end_date), ...events.map((e) => e.date)])].sort();
@@ -114,7 +117,7 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
   const dayInfo = new Map(days.map((d) => [d.date, d]));
   const usedStatuses = (Object.keys(STATUS) as EventStatus[]).filter((k) => k !== "none" && events.some((e) => e.status === k));
 
-  function eventRow(e: TripEvent) {
+  function eventRow(e: TripEvent, stops: ReturnType<typeof dayStops>) {
     const st = STATUS[e.status] ?? STATUS.none;
     const range = rangeParts(e.start_hour, e.end_hour);
     const plain = e.status === "none";
@@ -142,6 +145,7 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
         </div>
         <div className="pv-body">
           <div>
+            {showMaps && <StopBadge n={stopNumber(stops, e.location, e.start_hour)} />}
             <span className="pv-title">{e.title || "Untitled"}</span>
             {range && <span className="pv-faint"> · {lengthLabel(e.end_hour - e.start_hour)}</span>}
             {e.location && (
@@ -286,6 +290,10 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
           Stays, cars & meals
         </label>
         <label className={check}>
+          <input type="checkbox" checked={showMaps} onChange={(e) => setShowMaps(e.target.checked)} />
+          Day maps
+        </label>
+        <label className={check}>
           <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} />
           Event notes
         </label>
@@ -309,6 +317,9 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
         </button>
       </div>
       <p className="no-print -mt-2 text-[11px] text-faint">
+        {showMaps && map.failed && "Couldn’t load the maps right now. "}
+        {showMaps && !map.failed && (!map.data || map.data.pending > 0) && "Finding places for the maps… "}
+        {showMaps && map.data && map.data.missing.length > 0 && `Not on the maps: ${map.data.missing.join(", ")} (try adding the city). `}
         In the print dialog choose “Save as PDF” as the destination. Turn off “Headers and footers” for the cleanest page.
       </p>
 
@@ -332,11 +343,12 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
             )}
           </header>
 
-          <div className="pv-cols" style={{ columnCount: cols }}>
+          <div className={`pv-cols pv-cols-${cols}`} style={{ columnCount: cols }}>
             {dates.map((date) => {
               const list = byDate.get(date) ?? [];
               const details = dayDetails(date);
               const n = dayNo(date);
+              const stops = showMaps ? dayStops(map.data, date) : [];
               return (
                 <section key={date} className="pv-day">
                   {/* The header travels with the day's details and first event, so it never sits alone at a column's foot. */}
@@ -346,9 +358,14 @@ export default function PrintView({ trip, events, days, ideas, people }: Props) 
                       {n >= 1 && n <= tripDays && <span className="pv-faint"> · Day {n}</span>}
                     </h2>
                     {details}
-                    {list.length > 0 ? eventRow(list[0]) : !details && <div className="pv-faint pv-free">Nothing planned</div>}
+                    {showMaps && map.data && stops.length > 0 && (
+                      <div className="pv-map-wrap">
+                        <DayMap data={map.data} date={date} />
+                      </div>
+                    )}
+                    {list.length > 0 ? eventRow(list[0], stops) : !details && <div className="pv-faint pv-free">Nothing planned</div>}
                   </div>
-                  {list.slice(1).map(eventRow)}
+                  {list.slice(1).map((e) => eventRow(e, stops))}
                 </section>
               );
             })}
