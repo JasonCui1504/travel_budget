@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { BudgetSummary, Expense, Todo } from "@/lib/queries";
+import { Amount, CreditToggle, signedAmount } from "./CreditToggle";
 import { isFlight } from "@/lib/flight";
 import { api, btnCls, ghostCls, inputCls, usd } from "./api";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "./FlightFields";
@@ -139,7 +140,7 @@ function TripBars({ rows, colors }: { rows: BudgetSummary["byTrip"]; colors: Map
   const grand = rows.reduce((t, r) => t + r.total, 0);
   if (rows.length === 0) return <p className="text-sm text-faint">No spending logged yet.</p>;
   const keyOf = (r: (typeof rows)[number]) => r.trip_id ?? "none";
-  const shareOf = (r: (typeof rows)[number]) => (grand > 0 ? r.total / grand : 0);
+  const shareOf = (r: (typeof rows)[number]) => (grand > 0 ? Math.max(0, r.total) / grand : 0);
   const pct = (x: number) => `${x >= 0.095 ? Math.round(x * 100) : (x * 100).toFixed(1).replace(/\.0$/, "")}%`;
   const linkedCount = rows.filter((r) => r.trip_id != null).length;
   const shade = (r: (typeof rows)[number]) => shareShade(rows.indexOf(r), linkedCount, r.trip_id != null);
@@ -195,6 +196,8 @@ function TripBars({ rows, colors }: { rows: BudgetSummary["byTrip"]; colors: Map
         {visible.map((r, i) => {
           const label = r.trip_id == null ? "Not linked to a trip" : r.name;
           const parts = order.filter((c) => r.categories[c] > 0);
+          // Shares of what's left after credits; a type whose credits outweigh its costs isn't drawn.
+          const partsTotal = parts.reduce((t, c) => t + r.categories[c], 0);
           const inner = (
             <>
               <div className="flex items-baseline gap-2 text-sm">
@@ -210,8 +213,8 @@ function TripBars({ rows, colors }: { rows: BudgetSummary["byTrip"]; colors: Map
                 {parts.map((c) => (
                   <div
                     key={c}
-                    {...tipProps(c, `${usd(r.categories[c])} · ${Math.round((r.categories[c] / r.total) * 100)}% of ${label}`)}
-                    style={{ width: `${(r.categories[c] / r.total) * 100}%`, background: colors.get(c) }}
+                    {...tipProps(c, `${usd(r.categories[c])} · ${Math.round((r.categories[c] / partsTotal) * 100)}% of ${label}`)}
+                    style={{ width: `${(r.categories[c] / partsTotal) * 100}%`, background: colors.get(c) }}
                   />
                 ))}
               </div>
@@ -275,7 +278,12 @@ function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory
           <div className="flex items-baseline gap-2 text-sm">
             <span className="text-subtle">{r.category}</span>
             <span className="text-xs text-faint">
-              {r.count} {r.count === 1 ? "expense" : "expenses"}
+              {[
+                r.count > 0 && `${r.count} ${r.count === 1 ? "expense" : "expenses"}`,
+                r.credits > 0 && `${r.credits} ${r.credits === 1 ? "credit" : "credits"}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </span>
             <span className="ml-auto tabular-nums text-prose">{usd(r.total)}</span>
             <span className="w-10 text-right text-xs tabular-nums text-faint">
@@ -283,7 +291,7 @@ function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory
             </span>
           </div>
           <div className="mt-1 h-2 w-full rounded-sm" style={{ background: TRACK }}>
-            <div className="h-full rounded-sm" style={{ width: `${(r.total / max) * 100}%`, background: colors.get(r.category) }} />
+            <div className="h-full rounded-sm" style={{ width: `${Math.max(0, r.total / max) * 100}%`, background: colors.get(r.category) }} />
           </div>
         </div>
       ))}
@@ -340,12 +348,14 @@ export default function BudgetClient({
     amount: "",
     notes: "",
     trip_id: "",
+    credit: false,
   };
   const [form, setForm] = useState(blank);
   const [flight, setFlight] = useState<FlightValue>(emptyFlight);
   const [draftFlight, setDraftFlight] = useState<FlightValue>(emptyFlight);
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState<Record<string, string | number>>({});
+  const [draftCredit, setDraftCredit] = useState(false);
   const [fPerson, setFPerson] = useState("");
   const [fKind, setFKind] = useState("");
   const [fMonth, setFMonth] = useState("");
@@ -376,9 +386,11 @@ export default function BudgetClient({
   function addExpense(e: React.FormEvent) {
     e.preventDefault();
     run(async () => {
+      const { credit, ...fields } = form;
       await api("expenses", "POST", {
-        ...form,
-        ...flightPayload(isFlight(form.category), flight),
+        ...fields,
+        amount: signedAmount(form.amount, credit),
+        ...flightPayload(isFlight(form.category) && !credit, flight),
         category: form.category.trim() || "Other",
         trip_id: form.trip_id || null,
       });
@@ -394,10 +406,11 @@ export default function BudgetClient({
       month: x.month,
       category: x.category,
       kind: x.kind,
-      amount: x.amount,
+      amount: Math.abs(x.amount),
       notes: x.notes,
       trip_id: x.trip_id ?? "",
     });
+    setDraftCredit(x.amount < 0);
     setDraftFlight({
       flight_from: x.flight_from,
       flight_to: x.flight_to,
@@ -583,7 +596,8 @@ export default function BudgetClient({
           </select>
           <input
             list="expense-categories"
-            placeholder="Type (e.g. Flights)"
+            placeholder={form.credit ? "Comes off (e.g. Hotels)" : "Type (e.g. Flights)"}
+            title={form.credit ? "The expense type this credit comes off" : undefined}
             value={form.category}
             onChange={(e) => setForm({ ...form, category: e.target.value })}
             className={`${inputCls} w-40`}
@@ -593,7 +607,16 @@ export default function BudgetClient({
             <option value="visiting">Visiting</option>
             <option value="travel">Travel</option>
           </select>
-          <input required type="number" step="0.01" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className={`${inputCls} w-28`} />
+          <CreditToggle credit={form.credit} onChange={(credit) => setForm({ ...form, credit })} />
+          <input
+            required
+            type="number"
+            step="0.01"
+            placeholder={form.credit ? "Credit amount" : "Amount"}
+            value={form.amount}
+            onChange={(e) => setForm({ ...form, amount: e.target.value })}
+            className={`${inputCls} w-28`}
+          />
           <select value={form.trip_id} onChange={(e) => setForm({ ...form, trip_id: e.target.value })} className={inputCls} aria-label="Trip">
             <option value="">No trip</option>
             {trips.map((t) => (
@@ -602,8 +625,13 @@ export default function BudgetClient({
               </option>
             ))}
           </select>
-          <input placeholder="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={`${inputCls} min-w-[180px] flex-1`} />
-          {isFlight(form.category) && <FlightFields name="new-flight" value={flight} onChange={setFlight} required />}
+          <input
+            placeholder={form.credit ? "Notes (e.g. airline voucher, hotel discount)" : "Notes"}
+            value={form.notes}
+            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            className={`${inputCls} min-w-[180px] flex-1`}
+          />
+          {isFlight(form.category) && !form.credit && <FlightFields name="new-flight" value={flight} onChange={setFlight} required />}
           <button disabled={busy} className={btnCls}>
             Add
           </button>
@@ -676,6 +704,7 @@ export default function BudgetClient({
                           <option value="visiting">Visiting</option>
                           <option value="travel">Travel</option>
                         </select>
+                        <CreditToggle credit={draftCredit} onChange={setDraftCredit} />
                         <input type="number" step="0.01" value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} className={`${inputCls} w-28`} />
                         <select value={draft.trip_id} onChange={(e) => setDraft({ ...draft, trip_id: e.target.value })} className={inputCls}>
                           <option value="">No trip</option>
@@ -686,7 +715,7 @@ export default function BudgetClient({
                           ))}
                         </select>
                         <input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className={`${inputCls} min-w-[160px] flex-1`} />
-                        {isFlight(String(draft.category)) && (
+                        {isFlight(String(draft.category)) && !draftCredit && (
                           <FlightFields name={`edit-flight-${x.id}`} value={draftFlight} onChange={setDraftFlight} required={false} />
                         )}
                         <button
@@ -696,7 +725,8 @@ export default function BudgetClient({
                             run(async () => {
                               await api(`expenses/${x.id}`, "PUT", {
                                 ...draft,
-                                ...flightPayload(isFlight(String(draft.category)), draftFlight),
+                                amount: signedAmount(draft.amount, draftCredit),
+                                ...flightPayload(isFlight(String(draft.category)) && !draftCredit, draftFlight),
                                 category: String(draft.category).trim() || "Other",
                                 trip_id: draft.trip_id || null,
                               });
@@ -740,7 +770,9 @@ export default function BudgetClient({
                         <span className="ml-1.5 rounded bg-lift px-1.5 py-0.5 text-xs text-subtle">{tripName(x.trip_id)}</span>
                       )}
                     </td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums text-prose">{usd(x.amount)}</td>
+                    <td className="py-1.5 pr-3 text-right">
+                      <Amount value={x.amount} format={usd} />
+                    </td>
                     <td className="whitespace-nowrap py-1.5 text-right">
                       <button className={`${ghostCls} mr-2`} onClick={() => startEdit(x)}>
                         edit
@@ -748,7 +780,7 @@ export default function BudgetClient({
                       <button
                         className={`${ghostCls} hover:text-red-400`}
                         onClick={() => {
-                          if (confirm(`Delete "${x.notes || x.category}" (${usd(x.amount)})?`)) run(() => api(`expenses/${x.id}`, "DELETE"));
+                          if (confirm(`Delete ${x.amount < 0 ? "the credit " : ""}"${x.notes || x.category}" (${usd(Math.abs(x.amount))})?`)) run(() => api(`expenses/${x.id}`, "DELETE"));
                         }}
                       >
                         delete

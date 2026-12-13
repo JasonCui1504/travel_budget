@@ -27,6 +27,7 @@ import {
 } from "./Flights";
 import type { Flight } from "@/lib/queries";
 import EstimatedExpenses from "./EstimatedExpenses";
+import { Amount, CreditToggle, signedAmount } from "../../CreditToggle";
 import { coordsFrom, coordsLabel, looksLikePin } from "@/lib/coords";
 import TripDoc from "./TripDoc";
 import { AMBER, clock, deadline, loggedDay, RED, shortDate, shortMonth, STATUS, timeLabel, tzLabel, weatherLook } from "../plan";
@@ -749,9 +750,15 @@ export default function TripClient({
     kind: "travel",
     amount: "",
     notes: "",
+    credit: false,
   });
   const [xFlight, setXFlight] = useState<FlightValue>(emptyFlight);
+  // In View the form opens on request; in Edit it's always there.
+  const [logging, setLogging] = useState(false);
+  const showXForm = editing || logging;
+  // Net of credits (refunds, vouchers, discounts): what the trip really cost.
   const spent = expenses.reduce((s, x) => s + x.amount, 0);
+  const credits = -expenses.filter((x) => x.amount < 0).reduce((s, x) => s + x.amount, 0);
 
   /** One day's column of hours with its events; shared by the grid and the phone day view. */
   function dayColumn(d: string) {
@@ -1702,16 +1709,22 @@ export default function TripClient({
         onSchedule={(idea) => setDraft({ ...emptyDraft(dates.includes(phoneDay) ? phoneDay : dates[0], 10, 11), title: idea.text, idea_id: idea.id })} />
 
       <div>
-        {/* Expenses for this trip (they also count in the budget). Empty in View: one quiet line. */}
-        {!editing && expenses.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line px-4 py-2.5 text-sm text-faint">
-            Expenses · none yet <span className="text-xs">— add them in Edit</span>
+        {/* Expenses (and credits) for this trip; they also count in the budget. Empty in View: one quiet line. */}
+        {!showXForm && expenses.length === 0 ? (
+          <p className="flex flex-wrap items-baseline gap-x-3 rounded-lg border border-dashed border-line px-4 py-2.5 text-sm text-faint">
+            Expenses · none yet
+            <button className="text-xs text-subtle underline-offset-2 hover:text-prose hover:underline" onClick={() => setLogging(true)}>
+              + Log an expense or credit
+            </button>
           </p>
         ) : (
         <section className="rounded-lg border border-line bg-surface p-4">
-          <div className="mb-3 flex items-baseline justify-between">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="text-sm font-medium text-subtle">Expenses</h2>
-            <span className="text-xs tabular-nums text-faint">{usd(spent)} · counts toward the budget</span>
+            <span className="text-xs tabular-nums text-faint">
+              {usd(spent)}
+              {credits > 0 && <> · after {usd(credits)} in credits</>} · counts toward the budget
+            </span>
           </div>
           <ul className="flex flex-col">
             {expenses.map((x) => (
@@ -1730,9 +1743,9 @@ export default function TripClient({
                 <span className="ml-auto shrink-0 text-[11px] text-faint" title="The day this expense was logged">
                   {loggedDay(x.created_at) && `logged ${loggedDay(x.created_at)}`}
                 </span>
-                <span className="tabular-nums text-prose">{usd(x.amount)}</span>
+                <Amount value={x.amount} format={usd} />
                 {editing && (
-                  <button className={`${ghostCls} hover:text-red-400`} onClick={() => confirm("Delete this expense?") && run(() => api(`expenses/${x.id}`, "DELETE"))}>
+                  <button className={`${ghostCls} hover:text-red-400`} onClick={() => confirm(x.amount < 0 ? "Delete this credit?" : "Delete this expense?") && run(() => api(`expenses/${x.id}`, "DELETE"))}>
                     delete
                   </button>
                 )}
@@ -1740,21 +1753,23 @@ export default function TripClient({
             ))}
             {expenses.length === 0 && <li className="text-sm text-faint">None yet.</li>}
           </ul>
-          {editing && (
+          {showXForm ? (
             <form
               className="mt-3 flex flex-wrap gap-2"
               onSubmit={async (e) => {
                 e.preventDefault();
+                const { credit, ...fields } = xForm;
                 const ok = await run(() =>
                   api("expenses", "POST", {
-                    ...xForm,
-                    ...flightPayload(isFlight(xForm.category), xFlight),
+                    ...fields,
+                    amount: signedAmount(xForm.amount, credit),
+                    ...flightPayload(isFlight(xForm.category) && !credit, xFlight),
                     category: xForm.category.trim() || "Other",
                     trip_id: trip.id,
                   })
                 );
                 if (ok) {
-                  setXForm({ ...xForm, amount: "", notes: "" });
+                  setXForm({ ...xForm, amount: "", notes: "", credit: false });
                   setXFlight(emptyFlight);
                 }
               }}
@@ -1767,7 +1782,11 @@ export default function TripClient({
                 ))}
               </select>
               <input type="month" value={xForm.month} onChange={(e) => setXForm({ ...xForm, month: e.target.value })} className={inputCls} />
-              <input list="trip-expense-categories" placeholder="Type (e.g. Hotels)" value={xForm.category} onChange={(e) => setXForm({ ...xForm, category: e.target.value })} className={`${inputCls} w-36`} />
+              <input
+                list="trip-expense-categories"
+                placeholder={xForm.credit ? "Comes off (e.g. Hotels)" : "Type (e.g. Hotels)"}
+                title={xForm.credit ? "The expense type this credit comes off" : undefined}
+                value={xForm.category} onChange={(e) => setXForm({ ...xForm, category: e.target.value })} className={`${inputCls} w-36`} />
               <datalist id="trip-expense-categories">
                 {categories.map((c) => (
                   <option key={c} value={c} />
@@ -1777,13 +1796,36 @@ export default function TripClient({
                 <option value="travel">Travel</option>
                 <option value="visiting">Visiting</option>
               </select>
-              <input required type="number" step="0.01" placeholder="Amount" value={xForm.amount} onChange={(e) => setXForm({ ...xForm, amount: e.target.value })} className={`${inputCls} w-24`} />
-              <input placeholder="Notes" value={xForm.notes} onChange={(e) => setXForm({ ...xForm, notes: e.target.value })} className={`${inputCls} flex-1`} />
-              {isFlight(xForm.category) && <FlightFields name="trip-flight" value={xFlight} onChange={setXFlight} required />}
+              <CreditToggle credit={xForm.credit} onChange={(credit) => setXForm({ ...xForm, credit })} />
+              <input
+                required
+                type="number"
+                step="0.01"
+                placeholder={xForm.credit ? "Credit" : "Amount"}
+                value={xForm.amount}
+                onChange={(e) => setXForm({ ...xForm, amount: e.target.value })}
+                className={`${inputCls} w-24`}
+              />
+              <input
+                placeholder={xForm.credit ? "Notes (e.g. airline voucher, hotel discount)" : "Notes"}
+                value={xForm.notes}
+                onChange={(e) => setXForm({ ...xForm, notes: e.target.value })}
+                className={`${inputCls} min-w-[160px] flex-1`}
+              />
+              {isFlight(xForm.category) && !xForm.credit && <FlightFields name="trip-flight" value={xFlight} onChange={setXFlight} required />}
               <button disabled={busy} className={btnCls}>
                 Add
               </button>
+              {!editing && (
+                <button type="button" className={ghostCls} onClick={() => setLogging(false)}>
+                  done
+                </button>
+              )}
             </form>
+          ) : (
+            <button className={`${ghostCls} mt-2`} onClick={() => setLogging(true)}>
+              + Log an expense or credit
+            </button>
           )}
         </section>
         )}

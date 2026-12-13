@@ -243,7 +243,8 @@ export type BudgetSummary = {
     total: number;
     categories: Record<string, number>;
   }[];
-  byCategory: { category: string; total: number; count: number }[];
+  /** count: expenses; credits: credits (negative amounts), which are netted into total. */
+  byCategory: { category: string; total: number; count: number; credits: number }[];
 };
 
 /**
@@ -282,7 +283,7 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
   const trips = await listTrips();
   const tripById = new Map(trips.map((t) => [t.id, t]));
   const tripTotals = new Map<number | null, { total: number; categories: Record<string, number> }>();
-  const catTotals = new Map<string, { total: number; count: number }>();
+  const catTotals = new Map<string, { total: number; count: number; credits: number }>();
   for (const e of inCycle) {
     const key = e.trip_id != null && tripById.has(e.trip_id) ? e.trip_id : null;
     const cat = e.category.trim() || "Other";
@@ -290,9 +291,10 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
     t.total += e.amount;
     t.categories[cat] = (t.categories[cat] ?? 0) + e.amount;
     tripTotals.set(key, t);
-    const c = catTotals.get(cat) ?? { total: 0, count: 0 };
+    const c = catTotals.get(cat) ?? { total: 0, count: 0, credits: 0 };
     c.total += e.amount;
-    c.count += 1;
+    if (e.amount < 0) c.credits += 1;
+    else c.count += 1;
     catTotals.set(cat, c);
   }
   const byTrip = [...tripTotals.entries()]
