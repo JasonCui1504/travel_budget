@@ -24,7 +24,9 @@ const KINDS: Record<string, { noun: string; label: (r: Row) => string; tripCol?:
   trip_events: { noun: "Calendar event", label: (r) => `${r.title} (${r.date})`, tripCol: "trip_id" },
   expenses: {
     noun: "Expense",
-    label: (r) => `${String(r.notes || r.category)} — $${Number(r.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })} (${r.month})`,
+    // A negative amount is a credit (refund, voucher, discount).
+    label: (r) =>
+      `${String(r.notes || r.category)} — ${Number(r.amount) < 0 ? "credit " : ""}$${Math.abs(Number(r.amount)).toLocaleString("en-US", { minimumFractionDigits: 2 })} (${r.month})`,
     tripCol: "trip_id",
   },
   trip_estimated_expenses: {
