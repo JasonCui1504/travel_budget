@@ -207,7 +207,137 @@ export default function AtlasClient({
           )}
         </div>
       </div>
+
+      {places.length > 0 && (
+        <VisitedPlaces
+          groups={byYear}
+          places={places}
+          onOpen={(id) => {
+            setAdding(null);
+            setDraft(null);
+            select(id, true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** A caption over the bottom of a photo thumbnail. */
+function PhotoCaption({ title, sub }: { title: string; sub?: string }) {
+  return (
+    <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2 pt-6 pb-1.5 text-left">
+      <span className="block truncate text-xs text-white">{title}</span>
+      {sub && <span className="block truncate text-[11px] text-white/70">{sub}</span>}
+    </span>
+  );
+}
+
+/**
+ * "Places we've visited": every place, by year, with its photos — each photo
+ * captioned with the place it's from (and its own caption).
+ */
+function VisitedPlaces({
+  groups,
+  places,
+  onOpen,
+}: {
+  groups: [string, AtlasPlace[]][];
+  places: AtlasPlace[];
+  onOpen: (id: number) => void;
+}) {
+  const router = useRouter();
+  const photos = useMemo(() => groups.flatMap(([, list]) => list.flatMap((p) => p.memories.filter((m) => m.kind === "photo"))), [groups]);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const count = places.length;
+
+  return (
+    <section className="flex flex-col gap-5 border-t border-line pt-6">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h2 className="text-base font-medium text-prose">Places we&apos;ve visited</h2>
+        <span className="text-sm text-faint">
+          {count} {count === 1 ? "place" : "places"}
+        </span>
+      </div>
+      {groups.map(([year, list]) => (
+        <div key={year} className="flex flex-col gap-3">
+          <h3 className="text-xs font-medium tracking-wide text-faint uppercase">{year}</h3>
+          <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2">
+            {list.map((p) => {
+              const pics = p.memories.filter((m) => m.kind === "photo");
+              const links = p.memories.filter((m) => m.kind === "link").length;
+              const notes = p.memories.filter((m) => m.kind === "note").length;
+              const extra = [
+                pics.length && `${pics.length} ${pics.length === 1 ? "photo" : "photos"}`,
+                links && `${links} ${links === 1 ? "link" : "links"}`,
+                notes && `${notes} ${notes === 1 ? "note" : "notes"}`,
+              ].filter(Boolean);
+              return (
+                <article key={p.id} className={`${cardCls} flex flex-col gap-3`}>
+                  <button onClick={() => onOpen(p.id)} className="group flex items-baseline gap-2 text-left">
+                    <span className="text-prose group-hover:text-accent">📍 {p.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-faint">
+                      {[p.trip_name !== p.name ? p.trip_name : null, dates(p.trip_start, p.trip_end)].filter(Boolean).join(" · ")}
+                    </span>
+                    <span className="text-xs text-faint group-hover:text-accent">on map →</span>
+                  </button>
+                  {pics.length > 0 ? (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {pics.slice(0, 6).map((m, i) => {
+                        const more = i === 5 && pics.length > 6 ? pics.length - 6 : 0;
+                        return (
+                          <button
+                            key={m.id}
+                            onClick={() => setViewing(photos.indexOf(m))}
+                            className="group relative aspect-[4/3] overflow-hidden rounded bg-lift"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={m.url} alt={`${p.name}${m.caption ? ` — ${m.caption}` : ""}`} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                            <PhotoCaption title={p.name} sub={m.caption || (m.taken ? dates(m.taken, null) : undefined)} />
+                            {more > 0 && (
+                              <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-sm text-white">+{more}</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-faint">No photos yet.</p>
+                  )}
+                  {(p.notes || extra.length > 0) && (
+                    <p className="line-clamp-2 text-xs text-subtle">
+                      {extra.join(" · ")}
+                      {p.notes && extra.length > 0 && " — "}
+                      {p.notes}
+                    </p>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {viewing != null && photos[viewing] && (
+        <Lightbox
+          photos={photos}
+          places={places}
+          index={viewing}
+          onIndex={setViewing}
+          onDelete={async (m) => {
+            if (!confirm("Delete this photo?")) return;
+            try {
+              await api(`atlas/memories/${m.id}`, "DELETE");
+              setViewing(null);
+              router.refresh();
+            } catch (err) {
+              alert((err as Error).message);
+            }
+          }}
+        />
+      )}
+    </section>
   );
 }
 
@@ -443,6 +573,7 @@ function PlacePanel({ place, trips, uploads, onClose }: { place: AtlasPlace; tri
             <button key={m.id} onClick={() => setViewing(i)} className="group relative aspect-square overflow-hidden rounded bg-lift">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={m.url} alt={m.caption} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+              {m.caption && <PhotoCaption title={m.caption} />}
             </button>
           ))}
         </div>
@@ -462,6 +593,7 @@ function PlacePanel({ place, trips, uploads, onClose }: { place: AtlasPlace; tri
       {viewing != null && photos[viewing] && (
         <Lightbox
           photos={photos}
+          places={[place]}
           index={viewing}
           onIndex={setViewing}
           onDelete={(m) =>
@@ -632,16 +764,20 @@ function AddMemory({ placeId, uploads, onAdded }: { placeId: number; uploads: bo
 
 function Lightbox({
   photos,
+  places,
   index,
   onIndex,
   onDelete,
 }: {
   photos: AtlasMemory[];
+  /** To caption each photo with where it was taken. */
+  places: AtlasPlace[];
   index: number;
   onIndex: (i: number | null) => void;
   onDelete: (m: AtlasMemory) => void;
 }) {
   const m = photos[index];
+  const where = places.find((p) => p.id === m.place_id);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === "Escape") onIndex(null);
@@ -690,12 +826,20 @@ function Lightbox({
           </>
         )}
       </div>
-      {(m.caption || m.taken) && (
-        <p className="text-center text-sm text-subtle" onClick={(e) => e.stopPropagation()}>
-          {m.caption}
-          {m.taken && <span className="ml-2 text-faint">{dates(m.taken, null)}</span>}
-        </p>
-      )}
+      <div className="text-center text-sm" onClick={(e) => e.stopPropagation()}>
+        {where && (
+          <p className="text-prose">
+            📍 {where.name}
+            {where.trip_name && where.trip_name !== where.name && <span className="text-faint"> · {where.trip_name}</span>}
+          </p>
+        )}
+        {(m.caption || m.taken) && (
+          <p className="text-subtle">
+            {m.caption}
+            {m.taken && <span className="ml-2 text-faint">{dates(m.taken, null)}</span>}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
