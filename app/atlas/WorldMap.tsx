@@ -85,7 +85,7 @@ export default function WorldMap({
   }, [pins]);
 
   // Fly to a newly requested point (adjusting state while rendering, not in an effect).
-  const [flewTo, setFlewTo] = useState(focus);
+  const [flewTo, setFlewTo] = useState<typeof focus>(null);
   if (focus !== flewTo) {
     setFlewTo(focus);
     if (focus) {

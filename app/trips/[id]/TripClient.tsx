@@ -8,6 +8,8 @@ import { isFlight } from "@/lib/flight";
 import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import type { DayWeather } from "@/lib/weather";
+import type { AtlasPlace } from "@/lib/atlas";
+import TripPhotos from "./TripPhotos";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "../../FlightFields";
 import { Linkified } from "./Linkified";
@@ -272,6 +274,7 @@ export default function TripClient({
   ideas,
   estimates,
   calendarToken,
+  atlas,
 }: {
   trip: Trip;
   events: TripEvent[];
@@ -283,6 +286,8 @@ export default function TripClient({
   ideas: TripIdea[];
   estimates: EstimatedExpense[];
   calendarToken: string;
+  /** This trip's places on the Atlas, for the photos drawer. */
+  atlas: AtlasPlace[];
 }) {
   const router = useRouter();
   const phone = usePhone();
@@ -1262,6 +1267,7 @@ export default function TripClient({
               </button>
             ))}
           </div>
+          <TripPhotos tripId={trip.id} places={atlas} />
           <div className="relative">
             <button
               onClick={() => setMenu(!menu)}
