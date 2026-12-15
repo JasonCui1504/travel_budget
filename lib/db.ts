@@ -188,6 +188,13 @@ const SCHEMA = [
     taken TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // Itinerary emails sent (lib/mail.ts): for the hourly limit and "last sent".
+  `CREATE TABLE IF NOT EXISTS itinerary_sends (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER NOT NULL,
+    sent_by TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   // Place lookups (OpenStreetMap Nominatim), kept so each typed location is
   // looked up once. found = 0 remembers a miss.
   `CREATE TABLE IF NOT EXISTS geocode_cache (

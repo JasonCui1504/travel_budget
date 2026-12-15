@@ -3,12 +3,13 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFlight } from "@/lib/flight";
 import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import type { DayWeather } from "@/lib/weather";
 import type { AtlasPlace } from "@/lib/atlas";
+import EmailItinerary from "./EmailItinerary";
 import TripPhotos from "./TripPhotos";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "../../FlightFields";
@@ -307,6 +308,8 @@ export default function TripClient({
   // An idea being dragged over the calendar: where it would land.
   const [dropAt, setDropAt] = useState<{ date: string; hour: number } | null>(null);
   const [menu, setMenu] = useState(false);
+  const [emailing, setEmailing] = useState(false);
+  const closeEmail = useCallback(() => setEmailing(false), []);
   // Edit mode: empty day sections opened with their "+" button ("date|section").
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
   const [weather, setWeather] = useState<{
@@ -1129,6 +1132,17 @@ export default function TripClient({
           </a>
           <p className="px-3 pb-1 text-[11px] leading-snug text-faint">Keeps in sync with changes. Anyone with the link can see the itinerary.</p>
 
+          <p className={head}>Share</p>
+          <button
+            className={row}
+            onClick={() => {
+              setEmailing(true);
+              close();
+            }}
+          >
+            ✉️ Email itinerary…
+          </button>
+
           <p className={head}>Trip</p>
           <button
             className={row}
@@ -1279,6 +1293,7 @@ export default function TripClient({
             </button>
             {menu && tripMenu()}
           </div>
+          {emailing && <EmailItinerary tripId={trip.id} onClose={closeEmail} />}
         </div>
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
