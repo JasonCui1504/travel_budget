@@ -14,6 +14,31 @@ type Focus = { lat: number; lng: number; k?: number } | null;
 
 const cardCls = "rounded-lg border border-line bg-surface p-4";
 
+/** A map pin with a plus: the "Add a place" mark. */
+function PinPlus({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" />
+      <path d="M12 7.5v5M9.5 10h5" />
+    </svg>
+  );
+}
+
+/** The main "Add a place" button: bright, the map's pin green, so it's the obvious thing to press. */
+function AddPlaceButton({ onClick, label = "Add a place" }: { onClick: () => void; label?: string }) {
+  return (
+    <button
+      onClick={onClick}
+      className="group inline-flex items-center gap-2 rounded-full bg-[#7fd3a0] py-2 pr-4 pl-2.5 text-sm font-semibold text-[#0a0e0d] shadow-[0_0_0_4px_rgba(127,211,160,0.12),0_6px_18px_-6px_rgba(127,211,160,0.55)] transition-all hover:-translate-y-px hover:bg-[#9be3b6] hover:shadow-[0_0_0_5px_rgba(127,211,160,0.18),0_8px_22px_-6px_rgba(127,211,160,0.7)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7fd3a0] active:translate-y-0"
+    >
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0a0e0d]/15">
+        <PinPlus />
+      </span>
+      {label}
+    </button>
+  );
+}
+
 /** Same as lib/atlas-suggestions' TOWN_KM: a suggestion this close to a pin for its trip is already on the map. */
 const TOWN_KM = 35;
 const DISMISSED = "atlas-dismissed-suggestions";
@@ -218,19 +243,21 @@ export default function AtlasClient({
         <p className="text-sm text-faint">
           {places.length} {places.length === 1 ? "place" : "places"} · {photoCount} {photoCount === 1 ? "photo" : "photos"}
         </p>
-        <span className="ml-auto">
+        <span className="ml-auto self-center">
           {adding ? (
-            <button className={ghostCls} onClick={() => (setAdding(null), setDraft(null))}>
-              cancel
+            <button
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#f0c674]/60 px-4 py-2 text-sm text-[#f0c674] transition-colors hover:bg-[#f0c674]/10"
+              onClick={() => (setAdding(null), setDraft(null))}
+            >
+              <span aria-hidden>✕</span> Cancel adding
             </button>
           ) : (
-            <button className={btnCls} onClick={() => startAdding()}>
-              + Add a place
-            </button>
+            <AddPlaceButton onClick={() => startAdding()} />
           )}
         </span>
       </div>
 
+      <div className={`rounded-lg transition-shadow ${adding ? "shadow-[0_0_0_2px_#f0c674,0_0_24px_-4px_rgba(240,198,116,0.45)]" : ""}`}>
       <WorldMap
         pins={pins}
         selected={selected}
@@ -246,6 +273,7 @@ export default function AtlasClient({
         }}
         onSuggest={reviewSuggestion}
       />
+      </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div>
@@ -278,14 +306,14 @@ export default function AtlasClient({
             <PlacePanel key={place.id} place={place} trips={trips} uploads={uploads} onClose={() => setSelected(null)} />
           ) : (
             <div className={`${cardCls} text-sm text-faint`}>
-              {places.length ? (
-                <>Click a pin to see its photos and memories, or add somewhere new.</>
-              ) : (
-                <>
-                  Nothing pinned yet. <button className="text-accent hover:text-prose" onClick={() => startAdding()}>Add a place</button>, then
-                  hang photos, links and notes on it.
-                </>
-              )}
+              <div className="flex flex-col items-start gap-x-4 gap-y-3 sm:flex-row sm:items-center">
+                <p className="min-w-0 flex-1">
+                  {places.length
+                    ? "Click a pin to see its photos and memories, or add somewhere new."
+                    : "Nothing pinned yet. Add a place, then hang photos, links and notes on it."}
+                </p>
+                <AddPlaceButton onClick={() => startAdding()} label={places.length ? "Add a place" : "Add your first place"} />
+              </div>
             </div>
           )}
         </div>

@@ -370,8 +370,12 @@ export default function WorldMap({
         </button>
       </div>
       {adding && (
-        <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded bg-surface/90 px-3 py-1 text-xs text-[#f0c674]">
-          Click the map where you went
+        <div className="pointer-events-none absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#f0c674]/50 bg-[#141c17]/95 px-4 py-1.5 text-sm whitespace-nowrap text-[#f0c674] shadow-lg">
+          <span className="relative flex h-2.5 w-2.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#f0c674] opacity-60" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#f0c674]" />
+          </span>
+          {draft ? "Pin dropped — click again to move it" : "Click the map where you went"}
         </div>
       )}
     </div>
