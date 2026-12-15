@@ -6,12 +6,57 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AtlasMemory, AtlasPlace } from "@/lib/atlas";
 import { api, btnCls, ghostCls, inputCls } from "../api";
 import { dates, Lightbox, PhotoCaption } from "./Photos";
-import WorldMap, { type Pin } from "./WorldMap";
+import type { PinSuggestion } from "@/lib/atlas-suggestions";
+import WorldMap, { type Pin, type SuggestedPin } from "./WorldMap";
 
 type TripLite = { id: number; name: string; start_date: string; end_date: string };
 type Focus = { lat: number; lng: number; k?: number } | null;
 
 const cardCls = "rounded-lg border border-line bg-surface p-4";
+
+/** Same as lib/atlas-suggestions' TOWN_KM: a suggestion this close to a pin for its trip is already on the map. */
+const TOWN_KM = 35;
+const DISMISSED = "atlas-dismissed-suggestions";
+
+function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * Suggested pins from /api/atlas/suggestions, asking again while places are
+ * still being looked up. Refetched when the pins change.
+ */
+function useSuggestions(placeCount: number) {
+  const [list, setList] = useState<PinSuggestion[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load(tries: number) {
+      try {
+        const res = await fetch("/api/atlas/suggestions");
+        const d = (await res.json()) as { suggestions?: PinSuggestion[]; pending?: number };
+        if (!live) return;
+        setList(d.suggestions ?? []);
+        if ((d.pending ?? 0) > 0 && tries < 30) {
+          timer = setTimeout(() => load(tries + 1), 1500);
+          return;
+        }
+      } catch {
+        // offline: no suggestions
+      }
+      if (live) setLoading(false);
+    }
+    load(0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [placeCount]);
+  return { list, loading };
+}
 
 /** Shrinks a photo to at most 2400px on its long side as a JPEG, so uploads stay small. */
 async function shrink(file: File): Promise<File> {
@@ -52,7 +97,7 @@ export default function AtlasClient({
   const router = useRouter();
   const start = places.find((p) => p.id === initialPlace);
   const [selected, setSelected] = useState<number | null>(start?.id ?? null);
-  const [adding, setAdding] = useState<{ tripId: number | null; name: string } | null>(
+  const [adding, setAdding] = useState<{ tripId: number | null; name: string; suggestion?: string } | null>(
     initialTrip ? { tripId: initialTrip.id, name: initialTrip.name } : null
   );
   const [draft, setDraft] = useState<{ lat: number; lng: number; country: string } | null>(null);
@@ -65,7 +110,50 @@ export default function AtlasClient({
   );
   const photoCount = places.reduce((s, p) => s + p.memories.filter((m) => m.kind === "photo").length, 0);
   const pinnedTrips = new Set(places.map((p) => p.trip_id));
-  const unpinned = trips.filter((t) => t.start_date <= today && !pinnedTrips.has(t.id));
+
+  const suggestions = useSuggestions(places.length);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      // localStorage is only readable in the browser, after the first render.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDismissed(JSON.parse(localStorage.getItem(DISMISSED) ?? "[]"));
+    } catch {
+      // ignore a corrupt entry
+    }
+  }, []);
+  function dismiss(keys: string[]) {
+    const next = [...new Set([...dismissed, ...keys])];
+    setDismissed(next);
+    localStorage.setItem(DISMISSED, JSON.stringify(next));
+  }
+  // Hide ones pinned since they were worked out (the list refreshes behind).
+  const suggested = suggestions.list.filter(
+    (s) => !dismissed.includes(s.key) && !places.some((p) => (p.trip_id === s.trip_id || p.trip_id == null) && km(p, s) < TOWN_KM)
+  );
+  const suggestedPins: SuggestedPin[] = suggested.map((s) => ({ key: s.key, lat: s.lat, lng: s.lng, label: `Suggested: ${s.name} · ${s.trip_name}` }));
+  const [pinning, setPinning] = useState<string[]>([]);
+  async function pinSuggestions(list: PinSuggestion[]) {
+    setPinning(list.map((s) => s.key));
+    try {
+      for (const s of list) await api("atlas/places", "POST", { name: s.name, lat: s.lat, lng: s.lng, trip_id: s.trip_id, notes: "" });
+    } catch (e) {
+      alert((e as Error).message);
+    }
+    setPinning([]);
+    router.refresh();
+  }
+  function reviewSuggestion(key: string) {
+    const s = suggested.find((x) => x.key === key);
+    if (!s) return;
+    setSelected(null);
+    setAdding({ tripId: s.trip_id, name: s.name, suggestion: s.key });
+    setDraft({ lat: s.lat, lng: s.lng, country: s.country });
+    setFocus({ lat: s.lat, lng: s.lng, k: 5 });
+  }
+
+  const suggestedTrips = new Set(suggested.map((s) => s.trip_id));
+  const unpinned = trips.filter((t) => t.start_date <= today && !pinnedTrips.has(t.id) && !suggestedTrips.has(t.id));
 
   const byYear = useMemo(() => {
     const groups = new Map<string, AtlasPlace[]>();
@@ -115,15 +203,17 @@ export default function AtlasClient({
         draft={draft}
         adding={!!adding}
         focus={focus}
+        suggested={suggestedPins}
         onSelect={(id) => select(id)}
         onPick={setDraft}
+        onSuggest={reviewSuggestion}
       />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div>
           {adding ? (
             <AddPlace
-              key={`${adding.tripId}`}
+              key={`${adding.tripId}|${adding.suggestion ?? ""}`}
               trips={trips}
               initial={adding}
               draft={draft}
@@ -191,6 +281,52 @@ export default function AtlasClient({
               </ul>
             </section>
           ))}
+
+          {suggested.length > 0 && (
+            <section>
+              <div className="mb-2 flex items-baseline gap-2">
+                <h2 className="text-xs font-medium tracking-wide text-faint uppercase">Suggested pins</h2>
+                <span className="text-xs text-faint">from your trip calendars</span>
+                {suggested.length > 1 && (
+                  <button
+                    className="ml-auto text-xs text-accent hover:text-prose disabled:opacity-50"
+                    disabled={pinning.length > 0}
+                    onClick={() => pinSuggestions(suggested)}
+                  >
+                    Pin all {suggested.length}
+                  </button>
+                )}
+              </div>
+              <ul className="flex flex-col gap-1">
+                {suggested.map((s) => (
+                  <li key={s.key} className="flex items-center gap-1 rounded border border-dashed border-line px-2 py-1">
+                    <button className="min-w-0 flex-1 text-left" onClick={() => reviewSuggestion(s.key)} title="Show on the map and edit before pinning">
+                      <span className="block truncate text-sm text-prose">
+                        {s.name}
+                        {s.country && <span className="text-faint">, {s.country}</span>}
+                      </span>
+                      <span className="block truncate text-xs text-faint">
+                        {[s.trip_name, s.nights ? `${s.nights} ${s.nights === 1 ? "night" : "nights"}` : null, s.titles.slice(0, 2).join(", ")]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </button>
+                    <button
+                      className="rounded px-2 py-0.5 text-xs text-accent hover:bg-lift hover:text-prose disabled:opacity-50"
+                      disabled={pinning.length > 0}
+                      onClick={() => pinSuggestions([s])}
+                    >
+                      {pinning.includes(s.key) ? "…" : "Pin"}
+                    </button>
+                    <button className="px-1 text-xs text-faint hover:text-prose" onClick={() => dismiss([s.key])} aria-label={`Dismiss ${s.name}`} title="Not this one">
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {suggestions.loading && suggested.length === 0 && <p className="text-xs text-faint">Looking for places from your trips…</p>}
 
           {unpinned.length > 0 && (
             <section>

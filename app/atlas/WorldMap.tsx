@@ -19,6 +19,8 @@ export function project(lat: number, lng: number): [number, number] {
 }
 
 export type Pin = { id: number; lat: number; lng: number; label: string; count: number };
+/** A pin we think belongs on the map but isn't saved: drawn hollow, click to add it. */
+export type SuggestedPin = { key: string; lat: number; lng: number; label: string };
 type View = { x: number; y: number; k: number };
 
 const MAX_K = 40;
@@ -36,8 +38,10 @@ export default function WorldMap({
   draft,
   adding,
   focus,
+  suggested = [],
   onSelect,
   onPick,
+  onSuggest,
 }: {
   pins: Pin[];
   selected: number | null;
@@ -47,17 +51,20 @@ export default function WorldMap({
   adding: boolean;
   /** Bumped (new object) to fly the view to a point. */
   focus: { lat: number; lng: number; k?: number } | null;
+  suggested?: SuggestedPin[];
   onSelect: (id: number | null) => void;
   onPick: (p: { lat: number; lng: number; country: string }) => void;
+  onSuggest?: (key: string) => void;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const countryEls = useRef(new Map<string, SVGPathElement>());
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [hover, setHover] = useState<number | null>(null);
+  const [hoverSuggest, setHoverSuggest] = useState<string | null>(null);
   const [visited, setVisited] = useState<Set<string>>(new Set());
   const [animate, setAnimate] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ moved: number; pinch?: number; pin?: number } | null>(null);
+  const gesture = useRef<{ moved: number; pinch?: number; pin?: number; suggest?: string } | null>(null);
   // Map units per screen pixel, so pins and labels keep the same on-screen size on any screen.
   const [u, setU] = useState(1);
   useEffect(() => {
@@ -131,7 +138,8 @@ export default function WorldMap({
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     // Read the pin now: once the pointer is captured, later events target the svg.
     const pin = (e.target as Element).closest("[data-pin]");
-    if (pointers.current.size === 1) gesture.current = { moved: 0, pin: pin ? Number(pin.getAttribute("data-pin")) : undefined };
+    const suggest = (e.target as Element).closest("[data-suggest]")?.getAttribute("data-suggest") ?? undefined;
+    if (pointers.current.size === 1) gesture.current = { moved: 0, pin: pin ? Number(pin.getAttribute("data-pin")) : undefined, suggest };
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
       gesture.current = { moved: 99, pinch: Math.hypot(a.x - b.x, a.y - b.y) };
@@ -164,6 +172,10 @@ export default function WorldMap({
     if (pointers.current.size > 0) return;
     gesture.current = null;
     if (!g || g.moved > 6) return; // a drag, not a click
+    if (g.suggest != null) {
+      onSuggest?.(g.suggest);
+      return;
+    }
     if (g.pin != null && !adding) {
       onSelect(g.pin);
       return;
@@ -197,7 +209,8 @@ export default function WorldMap({
     const [px, py] = project(lat, lng);
     return [view.x + px * view.k, view.y + py * view.k];
   };
-  const hovered = pins.find((p) => p.id === (hover ?? selected));
+  const hovered: { lat: number; lng: number; label: string } | undefined =
+    suggested.find((s) => s.key === hoverSuggest) ?? pins.find((p) => p.id === (hover ?? selected));
   const ease = animate ? "transform 450ms cubic-bezier(.2,.7,.2,1)" : undefined;
 
   return (
@@ -249,6 +262,33 @@ export default function WorldMap({
 
         {/* Pins stay the same size at every zoom, so they're drawn outside the scaled group. */}
         <g style={{ transition: ease }}>
+          {suggested.map((s) => {
+            const [x, y] = at(s.lat, s.lng);
+            const hot = s.key === hoverSuggest;
+            return (
+              <g
+                key={s.key}
+                data-suggest={s.key}
+                transform={`translate(${x} ${y}) scale(${u})`}
+                style={{ transition: ease, cursor: "pointer" }}
+                onPointerEnter={() => setHoverSuggest(s.key)}
+                onPointerLeave={() => setHoverSuggest((h) => (h === s.key ? null : h))}
+              >
+                <circle r={10} fill="transparent" />
+                <circle
+                  r={hot ? 6.5 : 5}
+                  fill={hot ? "#7fd3a033" : "#0a0e0d88"}
+                  stroke="#7fd3a0"
+                  strokeWidth={1.4}
+                  strokeDasharray="2.2 1.8"
+                  opacity={hot ? 1 : 0.8}
+                />
+                <text y={hot ? 2.6 : 2.2} textAnchor="middle" fontSize={hot ? 8 : 7} fill="#7fd3a0" pointerEvents="none">
+                  +
+                </text>
+              </g>
+            );
+          })}
           {shown.map((p) => {
             const [x, y] = at(p.lat, p.lng);
             const on = p.id === selected;
