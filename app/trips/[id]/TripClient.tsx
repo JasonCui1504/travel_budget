@@ -1363,17 +1363,6 @@ export default function TripClient({
           </a>
           <p className="px-3 pb-1 text-[11px] leading-snug text-faint">Keeps in sync with changes. Anyone with the link can see the itinerary.</p>
 
-          <p className={head}>Share</p>
-          <button
-            className={row}
-            onClick={() => {
-              setEmailing(true);
-              close();
-            }}
-          >
-            ✉️ Email itinerary…
-          </button>
-
           <p className={head}>Trip</p>
           <Link className={row} href={`/trips/${trip.id}/print`} onClick={close}>
             Print / save as PDF
@@ -1553,6 +1542,14 @@ export default function TripClient({
             ))}
           </div>
           <TripPhotos tripId={trip.id} places={atlas} />
+          <button
+            onClick={() => setEmailing(true)}
+            aria-label="Email itinerary"
+            title="Email itinerary"
+            className="rounded border border-line px-2.5 py-1 text-sm leading-none text-subtle transition-colors hover:text-prose"
+          >
+            ✉️
+          </button>
           <div className="relative">
             <button
               onClick={() => setMenu(!menu)}
