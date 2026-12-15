@@ -40,6 +40,8 @@ export type Trip = {
   show_route: boolean;
   /** The trip page's map is switched off. */
   hide_map: boolean;
+  /** Emails go out on their own: weekly progress updates, then daily the week before. */
+  auto_email: boolean;
   /** Hidden from everyone until it's unhidden with the secret word (see /admin). */
   hidden: boolean;
 };
@@ -337,6 +339,7 @@ function rowToTrip(r: Record<string, unknown>): Trip {
     time_zone: str(r.time_zone),
     show_route: num(r.show_route) === 1,
     hide_map: num(r.hide_map) === 1,
+    auto_email: r.auto_email == null ? true : num(r.auto_email) === 1,
     hidden: num(r.hidden) === 1,
   };
 }

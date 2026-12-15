@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { buildItineraryEmail } from "@/lib/itinerary-email";
 import { logSend, mailSetupProblem, recipients, sendLog, sendMail, SENDS_PER_HOUR } from "@/lib/mail";
 import { getTrip, listPeople } from "@/lib/queries";
+import { COUNTDOWN_DAYS, nextScheduled, PROGRESS_DAY_NAME } from "@/lib/trip-emails";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -12,7 +13,7 @@ async function load(request: NextRequest, ctx: Ctx) {
   const id = Number((await ctx.params).id);
   const [data, people] = Number.isInteger(id) && id > 0 ? await Promise.all([getTrip(id), listPeople()]) : [null, []];
   if (!data) return Response.json({ error: "Trip not found" }, { status: 404 });
-  return { id, user: auth.user, email: buildItineraryEmail(data, people) };
+  return { id, user: auth.user, trip: data.trip, email: buildItineraryEmail(data, people) };
 }
 
 /** The email as it would be sent, who it goes to, and whether sending is set up. */
@@ -26,6 +27,12 @@ export async function GET(request: NextRequest, ctx: Ctx) {
     to: recipients(),
     problem: mailSetupProblem(),
     last: log.last,
+    auto: {
+      on: t.trip.auto_email,
+      next: nextScheduled(t.trip, new Date().toISOString().slice(0, 10)),
+      weekday: PROGRESS_DAY_NAME,
+      days: COUNTDOWN_DAYS,
+    },
   });
 }
 

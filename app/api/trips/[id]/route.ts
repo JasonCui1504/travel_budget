@@ -16,6 +16,7 @@ const crud = makeCrud("trips", [
   { name: "time_zone", type: "string" },
   { name: "show_route", type: "bool" },
   { name: "hide_map", type: "bool" },
+  { name: "auto_email", type: "bool" },
 ]);
 
 type Ctx = { params: Promise<{ id: string }> };

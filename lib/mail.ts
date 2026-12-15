@@ -48,11 +48,11 @@ export async function sendMail(msg: { subject: string; html: string; text: strin
   });
 }
 
-/** Sends in the last hour, and the trip's last send. */
+/** Sends with the Send button in the last hour (scheduled ones don't count), and the trip's last send. */
 export async function sendLog(tripId: number) {
   const db = await getTravelDb();
   const [recent, last] = await Promise.all([
-    db.execute("SELECT COUNT(*) AS n FROM itinerary_sends WHERE sent_at > datetime('now', '-1 hour')"),
+    db.execute("SELECT COUNT(*) AS n FROM itinerary_sends WHERE kind = 'manual' AND sent_at > datetime('now', '-1 hour')"),
     db.execute({ sql: "SELECT sent_at, sent_by FROM itinerary_sends WHERE trip_id = ? ORDER BY id DESC LIMIT 1", args: [tripId] }),
   ]);
   const l = last.rows[0];
@@ -62,7 +62,8 @@ export async function sendLog(tripId: number) {
   };
 }
 
-export async function logSend(tripId: number, user: string) {
+/** kind: 'manual' (the Send button), 'progress' or 'countdown' (scheduled, lib/trip-emails.ts). */
+export async function logSend(tripId: number, user: string, kind = "manual") {
   const db = await getTravelDb();
-  await db.execute({ sql: "INSERT INTO itinerary_sends (trip_id, sent_by) VALUES (?, ?)", args: [tripId, user] });
+  await db.execute({ sql: "INSERT INTO itinerary_sends (trip_id, sent_by, kind) VALUES (?, ?, ?)", args: [tripId, user, kind] });
 }

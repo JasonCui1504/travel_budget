@@ -1,9 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { btnCls, ghostCls } from "../../api";
+import { api, btnCls, ghostCls } from "../../api";
 
-type Preview = { subject: string; html: string; to: string[]; problem: string; last: { at: string; by: string } | null };
+type Preview = {
+  subject: string;
+  html: string;
+  to: string[];
+  problem: string;
+  last: { at: string; by: string } | null;
+  /** Scheduled emails (lib/trip-emails.ts): on for this trip, and the next one due. */
+  auto: { on: boolean; next: { date: string; kind: string } | null; weekday: string; days: number };
+};
+
+const dayLabel = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
 /**
  * "Email itinerary": a preview of the email the server builds from the trip,
@@ -12,6 +22,19 @@ type Preview = { subject: string; html: string; to: string[]; problem: string; l
 export default function EmailItinerary({ tripId, onClose }: { tripId: number; onClose: () => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [state, setState] = useState<{ busy?: boolean; error?: string; sent?: string[] }>({});
+  const [reload, setReload] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  async function setAuto(on: boolean) {
+    setSaving(true);
+    try {
+      await api(`trips/${tripId}`, "PUT", { auto_email: on });
+      setReload((n) => n + 1);
+    } catch (e) {
+      setState({ error: (e as Error).message });
+    }
+    setSaving(false);
+  }
 
   useEffect(() => {
     let live = true;
@@ -29,7 +52,7 @@ export default function EmailItinerary({ tripId, onClose }: { tripId: number; on
       live = false;
       window.removeEventListener("keydown", key);
     };
-  }, [tripId, onClose]);
+  }, [tripId, onClose, reload]);
 
   async function send() {
     setState({ busy: true });
@@ -71,6 +94,21 @@ export default function EmailItinerary({ tripId, onClose }: { tripId: number; on
             !state.error && <p className="p-6 text-sm text-[#6b7a71]">Building the email…</p>
           )}
         </div>
+
+        {preview && (
+          <label className="flex items-start gap-2 border-t border-line px-4 py-2.5 text-xs text-subtle">
+            <input type="checkbox" className="mt-0.5" checked={preview.auto.on} disabled={saving} onChange={(e) => setAuto(e.target.checked)} />
+            <span>
+              <span className="text-prose">Send automatically</span>: a progress update every {preview.auto.weekday}, then every day in the{" "}
+              {preview.auto.days} days before the trip.
+              {preview.auto.on && preview.auto.next && (
+                <span className="block text-faint">
+                  Next: {dayLabel(preview.auto.next.date)} ({preview.auto.next.kind === "progress" ? "progress update" : "countdown"})
+                </span>
+              )}
+            </span>
+          </label>
+        )}
 
         <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3 text-sm">
           {state.sent ? (
