@@ -1,9 +1,9 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { makeCrud } from "@/lib/crud";
 import { tripVisible } from "@/lib/queries";
 
-// `hidden` isn't writable here: only /api/admin (behind the passphrase) sets it.
+// `hidden` isn't writable here: only /api/hide (with the secret word) sets it.
 const crud = makeCrud("trips", [
   { name: "name", type: "string", required: true },
   { name: "start_date", type: "date", required: true },
@@ -20,12 +20,12 @@ const crud = makeCrud("trips", [
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** A hidden trip can't be changed or deleted (it looks missing) until admin is unlocked. */
+/** A hidden trip can't be changed or deleted (it looks missing) until it's unhidden. */
 async function guard(request: NextRequest, ctx: Ctx): Promise<Response | null> {
   const auth = requireUser(request);
   if ("response" in auth) return auth.response;
   const id = Number((await ctx.params).id);
-  if (Number.isInteger(id) && id > 0 && !(await tripVisible(id, adminUnlocked(request)))) {
+  if (Number.isInteger(id) && id > 0 && !(await tripVisible(id))) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
   return null;

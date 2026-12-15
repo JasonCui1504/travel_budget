@@ -41,21 +41,22 @@ export function uploadsEnabled(): boolean {
   return !!process.env.BLOB_READ_WRITE_TOKEN;
 }
 
-const visibleTrip = (showHidden: boolean) => (showHidden ? "1" : "(p.trip_id IS NULL OR t.hidden = 0)");
+/** Places on hidden trips (and their memories) are left out everywhere. */
+const VISIBLE = "(p.trip_id IS NULL OR t.hidden = 0)";
 
-/** Every place (minus those on hidden trips, unless showHidden) with its memories. */
-export async function listAtlas(showHidden = false): Promise<AtlasPlace[]> {
+/** Every place (minus those on hidden trips) with its memories. */
+export async function listAtlas(): Promise<AtlasPlace[]> {
   const db = await getTravelDb();
   const [places, memories] = await Promise.all([
     db.execute(
       `SELECT p.*, t.name AS trip_name, t.start_date AS trip_start, t.end_date AS trip_end
        FROM atlas_places p LEFT JOIN trips t ON t.id = p.trip_id
-       WHERE ${visibleTrip(showHidden)}
+       WHERE ${VISIBLE}
        ORDER BY COALESCE(t.start_date, p.created_at) DESC, p.id DESC`
     ),
     db.execute(
       `SELECT m.* FROM atlas_memories m JOIN atlas_places p ON p.id = m.place_id LEFT JOIN trips t ON t.id = p.trip_id
-       WHERE ${visibleTrip(showHidden)}
+       WHERE ${VISIBLE}
        ORDER BY CASE WHEN m.taken = '' THEN 1 ELSE 0 END, m.taken, m.id`
     ),
   ]);
@@ -90,22 +91,22 @@ function rowToMemory(r: Record<string, unknown>): AtlasMemory {
   };
 }
 
-/** Whether a place exists and may be seen (false when its trip is hidden, unless showHidden). */
-export async function placeVisible(id: number, showHidden = false): Promise<boolean> {
+/** Whether a place exists and may be seen (false when its trip is hidden). */
+export async function placeVisible(id: number): Promise<boolean> {
   const db = await getTravelDb();
   const rs = await db.execute({
-    sql: `SELECT 1 FROM atlas_places p LEFT JOIN trips t ON t.id = p.trip_id WHERE p.id = ? AND ${visibleTrip(showHidden)}`,
+    sql: `SELECT 1 FROM atlas_places p LEFT JOIN trips t ON t.id = p.trip_id WHERE p.id = ? AND ${VISIBLE}`,
     args: [id],
   });
   return rs.rows.length > 0;
 }
 
 /** A memory's place, if the memory exists and may be seen. */
-export async function memoryRow(id: number, showHidden = false) {
+export async function memoryRow(id: number) {
   const db = await getTravelDb();
   const rs = await db.execute({
     sql: `SELECT m.* FROM atlas_memories m JOIN atlas_places p ON p.id = m.place_id LEFT JOIN trips t ON t.id = p.trip_id
-          WHERE m.id = ? AND ${visibleTrip(showHidden)}`,
+          WHERE m.id = ? AND ${VISIBLE}`,
     args: [id],
   });
   return rs.rows[0] ?? null;

@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
-import { placeVisible, removePhotos } from "@/lib/atlas";
+import { requireUser } from "@/lib/auth";
+import { placeVisible } from "@/lib/atlas";
 import { failure } from "@/lib/crud";
 import { getTravelDb } from "@/lib/db";
 import { tripVisible } from "@/lib/queries";
+import { deleteToBin } from "@/lib/trash";
 import { placeFields } from "../fields";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -12,7 +13,7 @@ async function target(request: NextRequest, ctx: Ctx): Promise<number | Response
   const auth = requireUser(request);
   if ("response" in auth) return auth.response;
   const id = Number((await ctx.params).id);
-  if (!Number.isInteger(id) || id <= 0 || !(await placeVisible(id, adminUnlocked(request)))) {
+  if (!Number.isInteger(id) || id <= 0 || !(await placeVisible(id))) {
     return Response.json({ error: "Place not found" }, { status: 404 });
   }
   return id;
@@ -26,7 +27,7 @@ export async function PUT(request: NextRequest, ctx: Ctx) {
   if (typeof f === "string") return Response.json({ error: f }, { status: 400 });
   const cols = Object.keys(f);
   if (!cols.length) return Response.json({ error: "Nothing to update" }, { status: 400 });
-  if (f.trip_id != null && !(await tripVisible(Number(f.trip_id), adminUnlocked(request)))) {
+  if (f.trip_id != null && !(await tripVisible(Number(f.trip_id)))) {
     return Response.json({ error: "That trip doesn't exist" }, { status: 400 });
   }
   try {
@@ -41,21 +42,14 @@ export async function PUT(request: NextRequest, ctx: Ctx) {
   }
 }
 
-/** Removes a place, its memories and their uploaded photos. */
+/** Moves a place (with its memories) to the bin. */
 export async function DELETE(request: NextRequest, ctx: Ctx) {
+  const auth = requireUser(request);
+  if ("response" in auth) return auth.response;
   const id = await target(request, ctx);
   if (id instanceof Response) return id;
   try {
-    const db = await getTravelDb();
-    const photos = await db.execute({ sql: "SELECT blob_path FROM atlas_memories WHERE place_id = ? AND blob_path != ''", args: [id] });
-    await db.batch(
-      [
-        { sql: "DELETE FROM atlas_memories WHERE place_id = ?", args: [id] },
-        { sql: "DELETE FROM atlas_places WHERE id = ?", args: [id] },
-      ],
-      "write"
-    );
-    await removePhotos(photos.rows.map((r) => String(r.blob_path)));
+    await deleteToBin("atlas_places", id, auth.user);
     return Response.json({ ok: true });
   } catch (e) {
     return failure(`DELETE atlas place ${id}`, e);

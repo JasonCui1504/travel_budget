@@ -1,6 +1,6 @@
 import { get } from "@vercel/blob";
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { memoryRow, uploadsEnabled } from "@/lib/atlas";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest, ctx: Ctx) {
   const auth = requireUser(request);
   if ("response" in auth) return auth.response;
   const id = Number((await ctx.params).id);
-  const row = Number.isInteger(id) && id > 0 ? await memoryRow(id, adminUnlocked(request)) : null;
+  const row = Number.isInteger(id) && id > 0 ? await memoryRow(id) : null;
   if (!row?.blob_path || !uploadsEnabled()) return new Response("Not found", { status: 404 });
   const etag = request.headers.get("if-none-match") ?? undefined;
   const blob = await get(String(row.blob_path), { access: "private", ifNoneMatch: etag });

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { MEMORY_KINDS, placeVisible, removePhotos, storePhoto, uploadsEnabled } from "@/lib/atlas";
 import { failure } from "@/lib/crud";
 import { getTravelDb } from "@/lib/db";
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
   }
 
   const placeId = Number(body.place_id);
-  if (!Number.isInteger(placeId) || placeId <= 0 || !(await placeVisible(placeId, adminUnlocked(request)))) {
+  if (!Number.isInteger(placeId) || placeId <= 0 || !(await placeVisible(placeId))) {
     return bad("That place doesn't exist");
   }
   const kind = String(body.kind ?? "");

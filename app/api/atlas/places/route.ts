@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { failure } from "@/lib/crud";
 import { getTravelDb } from "@/lib/db";
 import { tripVisible } from "@/lib/queries";
@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
   if ("response" in auth) return auth.response;
   const f = placeFields(await request.json().catch(() => ({})), false);
   if (typeof f === "string") return Response.json({ error: f }, { status: 400 });
-  if (f.trip_id != null && !(await tripVisible(Number(f.trip_id), adminUnlocked(request)))) {
+  if (f.trip_id != null && !(await tripVisible(Number(f.trip_id)))) {
     return Response.json({ error: "That trip doesn't exist" }, { status: 400 });
   }
   try {

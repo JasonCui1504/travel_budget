@@ -43,10 +43,7 @@ export default function TripsClient({ trips, today, planning }: { trips: Row[]; 
       className="flex flex-col gap-1 rounded-lg border border-line bg-surface p-4 transition-colors hover:border-accent"
     >
       <span className="flex items-baseline justify-between gap-2">
-        <span className="text-prose">
-          {t.name}
-          {t.hidden && <span className="ml-2 text-xs text-faint">hidden</span>}
-        </span>
+        <span className="text-prose">{t.name}</span>
         {t.done && <span className="text-xs text-[#17a06b]">✓ done</span>}
       </span>
       <span className="text-xs text-faint">

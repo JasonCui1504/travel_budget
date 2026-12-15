@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { adminUnlocked, requireUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { buildItineraryEmail } from "@/lib/itinerary-email";
 import { logSend, mailSetupProblem, recipients, sendLog, sendMail, SENDS_PER_HOUR } from "@/lib/mail";
 import { getTrip, listPeople } from "@/lib/queries";
@@ -10,7 +10,7 @@ async function load(request: NextRequest, ctx: Ctx) {
   const auth = requireUser(request);
   if ("response" in auth) return auth.response;
   const id = Number((await ctx.params).id);
-  const [data, people] = Number.isInteger(id) && id > 0 ? await Promise.all([getTrip(id, adminUnlocked(request)), listPeople()]) : [null, []];
+  const [data, people] = Number.isInteger(id) && id > 0 ? await Promise.all([getTrip(id), listPeople()]) : [null, []];
   if (!data) return Response.json({ error: "Trip not found" }, { status: 404 });
   return { id, user: auth.user, email: buildItineraryEmail(data, people) };
 }
