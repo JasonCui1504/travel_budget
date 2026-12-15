@@ -138,10 +138,19 @@ export default function AtlasClient({
   const [focus, setFocus] = useState<Focus>(start ? { lat: start.lat, lng: start.lng } : null);
   const place = places.find((p) => p.id === selected) ?? null;
 
+  // A place on a trip that hasn't started yet is planned; one on a trip under way or over (or on no trip) is somewhere we've been.
+  const isPlanned = (p: AtlasPlace) => !!p.trip_start && p.trip_start > today;
   const pins: Pin[] = useMemo(
-    () => places.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, label: p.trip_name && p.trip_name !== p.name ? `${p.name} · ${p.trip_name}` : p.name, count: p.memories.length })),
-    [places]
+    () =>
+      places.map((p) => {
+        const planned = !!p.trip_start && p.trip_start > today;
+        const label = p.trip_name && p.trip_name !== p.name ? `${p.name} · ${p.trip_name}` : p.name;
+        return { id: p.id, lat: p.lat, lng: p.lng, label: planned ? `${label} (planned)` : label, count: p.memories.length, planned };
+      }),
+    [places, today]
   );
+  const plannedCount = places.filter(isPlanned).length;
+  const beenPlaces = places.filter((p) => !isPlanned(p));
   const photoCount = places.reduce((s, p) => s + p.memories.filter((m) => m.kind === "photo").length, 0);
   const pinnedTrips = new Set(places.map((p) => p.trip_id));
 
@@ -171,8 +180,9 @@ export default function AtlasClient({
     localStorage.setItem(DISMISSED, JSON.stringify(next));
   }
   // Hide ones pinned since they were worked out (the list refreshes behind).
+  // One per trip: a trip that has any pin now is done.
   const suggested = suggestions.list.filter(
-    (s) => !dismissed.includes(s.key) && !places.some((p) => (p.trip_id === s.trip_id || p.trip_id == null) && km(p, s) < TOWN_KM)
+    (s) => !dismissed.includes(s.key) && !places.some((p) => p.trip_id === s.trip_id || (p.trip_id == null && km(p, s) < TOWN_KM))
   );
   // While pinning a chosen trip, the map shows that trip's suggestions instead.
   const forTrip = !!adding && !!formTrip;
@@ -215,12 +225,13 @@ export default function AtlasClient({
   const byYear = useMemo(() => {
     const groups = new Map<string, AtlasPlace[]>();
     for (const p of places) {
-      const y = p.trip_start?.slice(0, 4) ?? "Other places";
+      const y = p.trip_start && p.trip_start > today ? "Planned" : (p.trip_start?.slice(0, 4) ?? "Other places");
       groups.set(y, [...(groups.get(y) ?? []), p]);
     }
-    // Places not tied to a trip go last.
-    return [...groups.entries()].sort(([a], [b]) => Number(a === "Other places") - Number(b === "Other places"));
-  }, [places]);
+    // Planned places first, then by year; places not tied to a trip go last.
+    const rank = (k: string) => (k === "Planned" ? -1 : k === "Other places" ? 1 : 0);
+    return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b));
+  }, [places, today]);
 
   function select(id: number | null, fly = false) {
     setSelected(id);
@@ -241,7 +252,9 @@ export default function AtlasClient({
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
         <h1 className="text-lg font-medium text-prose">Atlas</h1>
         <p className="text-sm text-faint">
-          {places.length} {places.length === 1 ? "place" : "places"} · {photoCount} {photoCount === 1 ? "photo" : "photos"}
+          {beenPlaces.length} {beenPlaces.length === 1 ? "place" : "places"}
+          {plannedCount > 0 && <span className="text-[#8ab4f8]"> · {plannedCount} planned</span>} · {photoCount}{" "}
+          {photoCount === 1 ? "photo" : "photos"}
         </p>
         <span className="ml-auto self-center">
           {adding ? (
@@ -319,7 +332,9 @@ export default function AtlasClient({
         <div className="flex flex-col gap-4">
           {byYear.map(([year, list]) => (
             <section key={year}>
-              <h2 className="mb-2 text-xs font-medium tracking-wide text-faint uppercase">{year}</h2>
+              <h2 className={`mb-2 text-xs font-medium tracking-wide uppercase ${year === "Planned" ? "text-[#8ab4f8]" : "text-faint"}`}>
+                {year === "Planned" ? "Planned trips" : year}
+              </h2>
               <ul className="flex flex-col gap-1">
                 {list.map((p) => {
                   const cover = p.memories.find((m) => m.kind === "photo");
@@ -335,12 +350,22 @@ export default function AtlasClient({
                           {cover ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={cover.url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          ) : isPlanned(p) ? (
+                            <svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden>
+                              <circle r={5} fill="none" stroke="#8ab4f8" strokeWidth={2} />
+                              <circle r={1.8} fill="#8ab4f8" />
+                            </svg>
                           ) : (
                             "◉"
                           )}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm text-prose">{p.name}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="truncate text-sm text-prose">{p.name}</span>
+                            {isPlanned(p) && (
+                              <span className="shrink-0 rounded-full border border-[#8ab4f8]/50 px-1.5 text-[10px] leading-4 text-[#8ab4f8]">Planned</span>
+                            )}
+                          </span>
                           <span className="block truncate text-xs text-faint">
                             {[p.trip_name !== p.name ? p.trip_name : null, dates(p.trip_start, p.trip_end)].filter(Boolean).join(" · ")}
                           </span>
@@ -419,10 +444,10 @@ export default function AtlasClient({
         </div>
       </div>
 
-      {places.length > 0 && (
+      {beenPlaces.length > 0 && (
         <VisitedPlaces
-          groups={byYear}
-          places={places}
+          groups={byYear.filter(([k]) => k !== "Planned")}
+          places={beenPlaces}
           onMap={(id) => {
             setAdding(null);
             setDraft(null);

@@ -8,8 +8,8 @@ import { listTrips } from "@/lib/queries";
 const PER_TRIP = 4;
 
 /**
- * Suggested Atlas pins: towns past (visible) trips went to that aren't pinned
- * yet, or with ?trip=<id> the top few for that one trip (past or upcoming).
+ * Suggested Atlas pins: one per past (visible) trip with no pin yet, its
+ * busiest town; or with ?trip=<id> the top few for that one trip (past or upcoming).
  * `pending` > 0 means some places still need looking up: ask again.
  */
 export async function GET(request: NextRequest) {
@@ -26,8 +26,7 @@ export async function GET(request: NextRequest) {
       db,
       chosen,
       pinned.rows.map((r) => ({ lat: Number(r.lat), lng: Number(r.lng), trip_id: r.trip_id == null ? null : Number(r.trip_id) })),
-      tripId ? { places: 4, towns: 4 } : undefined,
-      tripId ? PER_TRIP : undefined
+      tripId ? { budget: { places: 4, towns: 4 }, max: PER_TRIP, oneEach: false } : {}
     );
     return Response.json(out);
   } catch (e) {

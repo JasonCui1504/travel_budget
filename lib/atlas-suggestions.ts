@@ -74,9 +74,21 @@ export async function suggestPins(
   db: Client,
   trips: TripLite[],
   pinned: PlaceLite[],
-  budget = { places: 3, towns: 3 },
-  /** At most this many (the busiest towns first within each trip). */
-  max = MAX
+  {
+    budget = { places: 3, towns: 3 },
+    max = MAX,
+    oneEach = true,
+  }: {
+    budget?: { places: number; towns: number };
+    /** At most this many in all. */
+    max?: number;
+    /**
+     * One place per trip, its busiest town, and none for a trip that already
+     * has a pin (the main suggestions list). Off for the "New place" form,
+     * which offers a picked trip's few busiest unpinned towns.
+     */
+    oneEach?: boolean;
+  } = {}
 ): Promise<{ suggestions: PinSuggestion[]; pending: number }> {
   if (!trips.length) return { suggestions: [], pending: 0 };
   // Stops only: no routes needed.
@@ -90,7 +102,8 @@ export async function suggestPins(
   const candidates: (Cluster & { at: Point })[] = [];
   for (const trip of trips) {
     const towns = cluster(trip, byTrip.get(trip.id) ?? []).sort((a, b) => weight(b) - weight(a));
-    for (const c of towns) {
+    if (oneEach && pinned.some((x) => x.trip_id === trip.id)) continue;
+    for (const c of oneEach ? towns.slice(0, 1) : towns) {
       const at = {
         lat: c.stops.reduce((s, x) => s + x.lat, 0) / c.stops.length,
         lng: c.stops.reduce((s, x) => s + x.lng, 0) / c.stops.length,

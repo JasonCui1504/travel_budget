@@ -6,7 +6,8 @@ import world from "@/lib/world.json";
 
 // A hand-drawn-style world map in SVG (Natural Earth countries, pre-projected
 // by scripts/build-world.mjs): no tiles, no map service. Drag to pan, scroll or
-// pinch to zoom. Countries with a pin are lit up.
+// pinch to zoom. Countries with a pin are lit up: green where we've been,
+// blue where a trip is only planned so far.
 
 export const MAP_W = world.width;
 export const MAP_H = world.height;
@@ -18,7 +19,19 @@ export function project(lat: number, lng: number): [number, number] {
   return projection([lng, lat]) ?? [0, 0];
 }
 
-export type Pin = { id: number; lat: number; lng: number; label: string; count: number };
+export type Pin = {
+  id: number;
+  lat: number;
+  lng: number;
+  label: string;
+  count: number;
+  /** On a trip that hasn't started yet: drawn as a blue ring, not a green dot. */
+  planned?: boolean;
+};
+
+/** Colours for places we've been (green) and places only planned (blue). */
+const BEEN = "#7fd3a0";
+const PLANNED = "#8ab4f8";
 /** A pin we think belongs on the map but isn't saved: drawn hollow, click to add it. */
 export type SuggestedPin = { key: string; lat: number; lng: number; label: string };
 type View = { x: number; y: number; k: number };
@@ -76,6 +89,33 @@ const clampView = (v: View): View => {
   return { x, y, k };
 };
 
+/** What the pins mean. */
+function Legend() {
+  return (
+    <div className="ml-auto flex items-center gap-3 text-[11px] text-faint">
+      <span className="flex items-center gap-1.5">
+        <svg width="12" height="12" viewBox="-6 -6 12 12" aria-hidden>
+          <circle r={4.2} fill={BEEN} stroke="#0a0e0d" strokeWidth={1.5} />
+        </svg>
+        Been there
+      </span>
+      <span className="flex items-center gap-1.5">
+        <svg width="12" height="12" viewBox="-6 -6 12 12" aria-hidden>
+          <circle r={4.4} fill="#0a0e0d" stroke={PLANNED} strokeWidth={1.8} />
+          <circle r={1.5} fill={PLANNED} />
+        </svg>
+        Planned
+      </span>
+      <span className="flex items-center gap-1.5">
+        <svg width="12" height="12" viewBox="-6 -6 12 12" aria-hidden>
+          <circle r={4.4} fill="none" stroke={BEEN} strokeWidth={1.2} strokeDasharray="2 1.6" />
+        </svg>
+        Suggested
+      </span>
+    </div>
+  );
+}
+
 export default function WorldMap({
   pins,
   selected,
@@ -105,7 +145,8 @@ export default function WorldMap({
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [hover, setHover] = useState<number | null>(null);
   const [hoverSuggest, setHoverSuggest] = useState<string | null>(null);
-  const [visited, setVisited] = useState<Set<string>>(new Set());
+  /** Countries holding a pin: "been" wins over "planned" when a country has both. */
+  const [visited, setVisited] = useState<Map<string, "been" | "planned">>(new Map());
   const [animate, setAnimate] = useState(false);
   /** The quick view last picked; cleared once the map is moved by hand. */
   const [region, setRegion] = useState<string | null>("world");
@@ -122,15 +163,27 @@ export default function WorldMap({
 
   // Which countries hold a pin: point-in-shape on the drawn paths themselves.
   useEffect(() => {
-    const lit = new Set<string>();
+    const lit = new Map<string, "been" | "planned">();
+    // A coastal city can sit just off the simplified coastline, so also try a few points around it.
+    const around = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)])];
     for (const p of pins) {
       const [x, y] = project(p.lat, p.lng);
-      for (const [id, el] of countryEls.current) {
-        if (el.isPointInFill(new DOMPoint(x, y))) {
-          lit.add(id);
-          break;
+      let found: string | null = null;
+      for (const r of [0, 0.6, 1.2]) {
+        for (const [dx, dy] of r ? around.slice(1) : around.slice(0, 1)) {
+          for (const [id, el] of countryEls.current) {
+            if (el.isPointInFill(new DOMPoint(x + dx * r, y + dy * r))) {
+              found = id;
+              break;
+            }
+          }
+          if (found) break;
         }
+        if (found) break;
       }
+      if (!found) continue;
+      if (!p.planned) lit.set(found, "been");
+      else if (!lit.has(found)) lit.set(found, "planned");
     }
     // Reads the drawn shapes, so it can only run after they're in the DOM.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -259,7 +312,7 @@ export default function WorldMap({
     return [view.x + px * view.k, view.y + py * view.k];
   };
   const labels = useMemo(() => {
-    const out: { key: string; text: string; x: number; y: number; continent?: boolean; lit?: boolean }[] = [];
+    const out: { key: string; text: string; x: number; y: number; continent?: boolean; lit?: "been" | "planned" }[] = [];
     if (view.k < 1.7) {
       for (const c of CONTINENTS) {
         const [px, py] = project(c.lat, c.lng);
@@ -284,7 +337,7 @@ export default function WorldMap({
       const box: [number, number, number, number] = [x - hw, y - hh, x + hw, y + hh];
       if (placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
       placed.push(box);
-      out.push({ key: c.id, text, x, y, lit: visited.has(c.id) });
+      out.push({ key: c.id, text, x, y, lit: visited.get(c.id) });
     }
     return out;
   }, [view, u, visited]);
@@ -295,7 +348,8 @@ export default function WorldMap({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5 text-xs" role="group" aria-label="Map views">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 pb-0.5 text-xs" role="group" aria-label="Map views">
         {REGIONS.map((r) => (
           <button
             key={r.id}
@@ -312,6 +366,8 @@ export default function WorldMap({
             {r.label}
           </button>
         ))}
+      </div>
+        <Legend />
       </div>
 
       <div
@@ -346,7 +402,8 @@ export default function WorldMap({
           <path d={world.sphere} fill="#0d1a1a" stroke="#1c2b29" strokeWidth={0.8 / view.k} />
           <path d={world.graticule} fill="none" stroke="#172624" strokeWidth={0.5 / view.k} />
           {world.countries.map((c) => {
-            const lit = visited.has(c.id);
+            const state = visited.get(c.id);
+            const lit = !!state;
             return (
               <path
                 key={c.id}
@@ -355,8 +412,8 @@ export default function WorldMap({
                   else countryEls.current.delete(c.id);
                 }}
                 d={c.d}
-                fill={lit ? "#2f6247" : "#25342c"}
-                stroke={lit ? "#5aa27a" : "#3e5147"}
+                fill={state === "been" ? "#2f6247" : state === "planned" ? "#263a4c" : "#25342c"}
+                stroke={state === "been" ? "#5aa27a" : state === "planned" ? "#5b82ad" : "#3e5147"}
                 strokeWidth={(lit ? 0.8 : 0.55) / view.k}
                 strokeLinejoin="round"
               >
@@ -377,7 +434,7 @@ export default function WorldMap({
               fontSize={l.continent ? 10.5 : 10}
               letterSpacing={l.continent ? "0.18em" : undefined}
               fontWeight={l.continent ? 600 : 400}
-              fill={l.continent ? "#6f8f7f" : l.lit ? "#c9e6d3" : "#94ab9f"}
+              fill={l.continent ? "#6f8f7f" : l.lit === "been" ? "#c9e6d3" : l.lit === "planned" ? "#c8daf5" : "#94ab9f"}
               stroke="#0d1a1a"
               strokeWidth={3}
               strokeLinejoin="round"
@@ -431,15 +488,21 @@ export default function WorldMap({
                 onPointerEnter={() => setHover(p.id)}
                 onPointerLeave={() => setHover((h) => (h === p.id ? null : h))}
               >
-                <circle r={hot ? 16 : 11} fill="url(#atlas-glow)" />
                 <circle r={9} fill="transparent" />
-                <circle
-                  r={hot ? 5.5 : 4.2}
-                  fill={on ? "#e8fff0" : "#7fd3a0"}
-                  stroke="#0a0e0d"
-                  strokeWidth={1.5}
-                />
-                {p.count > 0 && !hot && <circle r={1.6} fill="#0a0e0d" />}
+                {p.planned ? (
+                  // Planned: an open blue ring with a dot, no glow — not been there yet.
+                  <>
+                    {hot && <circle r={13} fill={PLANNED} opacity={0.15} />}
+                    <circle r={hot ? 6 : 4.8} fill={on ? "#dbe8fb" : "#0a0e0d"} stroke={PLANNED} strokeWidth={2} />
+                    <circle r={1.7} fill={on ? "#0a0e0d" : PLANNED} />
+                  </>
+                ) : (
+                  <>
+                    <circle r={hot ? 16 : 11} fill="url(#atlas-glow)" />
+                    <circle r={hot ? 5.5 : 4.2} fill={on ? "#e8fff0" : BEEN} stroke="#0a0e0d" strokeWidth={1.5} />
+                    {p.count > 0 && !hot && <circle r={1.6} fill="#0a0e0d" />}
+                  </>
+                )}
               </g>
             );
           })}
