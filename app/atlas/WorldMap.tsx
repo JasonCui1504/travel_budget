@@ -89,6 +89,62 @@ const clampView = (v: View): View => {
   return { x, y, k };
 };
 
+/** Places we've been within this distance of each other count as one area for hotspots. */
+const AREA_KM = 100;
+
+/** How a hotspot looks for an area visited n times (n ≥ 2): warmer and bigger the more visits. */
+function heat(n: number): { id: string; r: number } {
+  return { id: n >= 5 ? "heat-hot" : n >= 3 ? "heat-warm" : "heat-mild", r: Math.min(50, 12 + 7 * n) };
+}
+
+function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * Areas we've been to more than once: places we've been (not planned ones)
+ * grouped within AREA_KM, each with how many places it holds. Also how many
+ * places share each pin's area, for its label.
+ */
+function hotspots(pins: Pin[]) {
+  const areas: { lat: number; lng: number; seed: Pin; ids: number[] }[] = [];
+  for (const p of pins) {
+    if (p.planned) continue;
+    const a = areas.find((x) => km(x.seed, p) < AREA_KM);
+    if (a) {
+      a.lat = (a.lat * a.ids.length + p.lat) / (a.ids.length + 1);
+      a.lng = (a.lng * a.ids.length + p.lng) / (a.ids.length + 1);
+      a.ids.push(p.id);
+    } else {
+      areas.push({ lat: p.lat, lng: p.lng, seed: p, ids: [p.id] });
+    }
+  }
+  const visits = new Map<number, number>();
+  for (const a of areas) for (const id of a.ids) visits.set(id, a.ids.length);
+  return { spots: areas.filter((a) => a.ids.length > 1).map((a) => ({ lat: a.lat, lng: a.lng, n: a.ids.length })), visits };
+}
+
+/** The glows for hotspots: yellow-green for 2 visits, amber for 3–4, orange for 5 or more. */
+function HeatGradients() {
+  return (
+    <>
+      {[
+        ["heat-mild", "#d6e67a", 0.55],
+        ["heat-warm", "#f0c674", 0.65],
+        ["heat-hot", "#f08a4b", 0.72],
+      ].map(([id, color, o]) => (
+        <radialGradient key={id} id={String(id)}>
+          <stop offset="0%" stopColor={String(color)} stopOpacity={Number(o)} />
+          <stop offset="45%" stopColor={String(color)} stopOpacity={Number(o) * 0.45} />
+          <stop offset="100%" stopColor={String(color)} stopOpacity="0" />
+        </radialGradient>
+      ))}
+    </>
+  );
+}
+
 /** What the pins mean. */
 function Legend() {
   return (
@@ -111,6 +167,20 @@ function Legend() {
           <circle r={4.4} fill="none" stroke={BEEN} strokeWidth={1.2} strokeDasharray="2 1.6" />
         </svg>
         Suggested
+      </span>
+      <span className="flex items-center gap-1.5" title="Somewhere we've been more than once: the more visits, the warmer">
+        <svg width="16" height="12" viewBox="-8 -6 16 12" aria-hidden>
+          <defs>
+            <radialGradient id="legend-heat">
+              <stop offset="0%" stopColor="#f08a4b" stopOpacity="0.9" />
+              <stop offset="50%" stopColor="#f0c674" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#d6e67a" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <circle r={6} fill="url(#legend-heat)" />
+          <circle r={2.6} fill={BEEN} stroke="#0a0e0d" strokeWidth={1} />
+        </svg>
+        Hotspot
       </span>
     </div>
   );
@@ -388,8 +458,12 @@ export default function WorldMap({
     return out;
   }, [view, u, visited]);
 
+  const heatmap = useMemo(() => hotspots(pins), [pins]);
+  const hoveredPin = pins.find((p) => p.id === (hover ?? selected));
+  const visits = hoveredPin ? (heatmap.visits.get(hoveredPin.id) ?? 1) : 1;
   const hovered: { lat: number; lng: number; label: string } | undefined =
-    suggested.find((s) => s.key === hoverSuggest) ?? pins.find((p) => p.id === (hover ?? selected));
+    suggested.find((s) => s.key === hoverSuggest) ??
+    (hoveredPin && { ...hoveredPin, label: visits > 1 ? `${hoveredPin.label} · ${visits} visits around here` : hoveredPin.label });
 
   return (
     <div className="flex flex-col gap-2">
@@ -434,6 +508,7 @@ export default function WorldMap({
         aria-label="World map of the places we've been"
       >
         <defs>
+          <HeatGradients />
           <radialGradient id="atlas-glow">
             <stop offset="0%" stopColor="#7fd3a0" stopOpacity="0.55" />
             <stop offset="100%" stopColor="#7fd3a0" stopOpacity="0" />
@@ -464,6 +539,15 @@ export default function WorldMap({
                 <title>{c.name}</title>
               </path>
             );
+          })}
+        </g>
+
+        {/* Hotspots: a warm glow under areas we've been to more than once, bigger and warmer with each visit. */}
+        <g pointerEvents="none" style={{ mixBlendMode: "screen" }}>
+          {heatmap.spots.map((h) => {
+            const [x, y] = at(h.lat, h.lng);
+            const { id, r } = heat(h.n);
+            return <circle key={`${h.lat},${h.lng}`} transform={`translate(${x} ${y}) scale(${u})`} r={r} fill={`url(#${id})`} />;
           })}
         </g>
 
@@ -565,14 +649,14 @@ export default function WorldMap({
           (() => {
             const [x, y] = at(hovered.lat, hovered.lng);
             if (x < 0 || x > MAP_W || y < 0 || y > MAP_H) return null;
-            const w = Math.min(260, hovered.label.length * 6.4 + 18);
+            const w = Math.min(360, hovered.label.length * 6.4 + 18);
             const left = Math.min(MAP_W - (w + 4) * u, Math.max(4 * u, x - (w / 2) * u));
             const top = y - 34 * u < 4 * u ? y + 14 * u : y - 34 * u;
             return (
               <g pointerEvents="none" transform={`translate(${left} ${top}) scale(${u})`}>
                 <rect width={w} height={22} rx={3} fill="#141c17" stroke="#2c3a32" />
                 <text x={w / 2} y={15} textAnchor="middle" fontSize={11.5} fill="#deeade">
-                  {hovered.label.length > 40 ? hovered.label.slice(0, 39) + "…" : hovered.label}
+                  {hovered.label.length > 56 ? hovered.label.slice(0, 55) + "…" : hovered.label}
                 </text>
               </g>
             );
