@@ -25,18 +25,27 @@ function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
 }
 
 /**
- * Suggested pins from /api/atlas/suggestions, asking again while places are
- * still being looked up. Refetched when the pins change.
+ * Suggested pins from /api/atlas/suggestions (all past trips, or with `trip`
+ * just that trip's), asking again while places are still being looked up.
+ * Refetched when the pins change. `trip` = 0 fetches nothing.
  */
-function useSuggestions(placeCount: number) {
+function useSuggestions(placeCount: number, trip?: number | null) {
   const [list, setList] = useState<PinSuggestion[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(trip !== 0);
+  const [prevTrip, setPrevTrip] = useState(trip);
+  if (trip !== prevTrip) {
+    // A different trip: drop the old trip's suggestions straight away.
+    setPrevTrip(trip);
+    setList([]);
+    setLoading(trip !== 0);
+  }
   useEffect(() => {
+    if (trip === 0) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function load(tries: number) {
       try {
-        const res = await fetch("/api/atlas/suggestions");
+        const res = await fetch(`/api/atlas/suggestions${trip ? `?trip=${trip}` : ""}`);
         const d = (await res.json()) as { suggestions?: PinSuggestion[]; pending?: number };
         if (!live) return;
         setList(d.suggestions ?? []);
@@ -54,7 +63,7 @@ function useSuggestions(placeCount: number) {
       live = false;
       clearTimeout(timer);
     };
-  }, [placeCount]);
+  }, [placeCount, trip]);
   return { list, loading };
 }
 
@@ -112,6 +121,15 @@ export default function AtlasClient({
   const pinnedTrips = new Set(places.map((p) => p.trip_id));
 
   const suggestions = useSuggestions(places.length);
+  // The trip picked in the "New place" form, and its own suggestions (0 = none picked).
+  const [formTrip, setFormTrip] = useState<number | null>(initialTrip?.id ?? null);
+  const tripSuggestions = useSuggestions(places.length, adding && formTrip ? formTrip : 0);
+  const [chosen, setChosen] = useState<PinSuggestion | null>(null);
+  function choose(s: PinSuggestion) {
+    setChosen(s);
+    setDraft({ lat: s.lat, lng: s.lng, country: s.country });
+    setFocus({ lat: s.lat, lng: s.lng, k: 5 });
+  }
   const [dismissed, setDismissed] = useState<string[]>([]);
   useEffect(() => {
     try {
@@ -131,7 +149,17 @@ export default function AtlasClient({
   const suggested = suggestions.list.filter(
     (s) => !dismissed.includes(s.key) && !places.some((p) => (p.trip_id === s.trip_id || p.trip_id == null) && km(p, s) < TOWN_KM)
   );
-  const suggestedPins: SuggestedPin[] = suggested.map((s) => ({ key: s.key, lat: s.lat, lng: s.lng, label: `Suggested: ${s.name} · ${s.trip_name}` }));
+  // While pinning a chosen trip, the map shows that trip's suggestions instead.
+  const forTrip = !!adding && !!formTrip;
+  const mapSuggestions = forTrip ? tripSuggestions.list.filter((s) => s.key !== chosen?.key) : suggested;
+  // Picking a trip in the form flies the map to its first suggestion (once per trip, if no pin is down yet).
+  const [flownFor, setFlownFor] = useState<number | null>(null);
+  const firstForTrip = forTrip ? tripSuggestions.list[0] : undefined;
+  if (firstForTrip && flownFor !== formTrip && !draft) {
+    setFlownFor(formTrip);
+    setFocus({ lat: firstForTrip.lat, lng: firstForTrip.lng, k: 4 });
+  }
+  const suggestedPins: SuggestedPin[] = mapSuggestions.map((s) => ({ key: s.key, lat: s.lat, lng: s.lng, label: `Suggested: ${s.name} · ${s.trip_name}` }));
   const [pinning, setPinning] = useState<string[]>([]);
   async function pinSuggestions(list: PinSuggestion[]) {
     setPinning(list.map((s) => s.key));
@@ -144,10 +172,14 @@ export default function AtlasClient({
     router.refresh();
   }
   function reviewSuggestion(key: string) {
+    const fromTrip = forTrip && tripSuggestions.list.find((x) => x.key === key);
+    if (fromTrip) return choose(fromTrip);
     const s = suggested.find((x) => x.key === key);
     if (!s) return;
     setSelected(null);
     setAdding({ tripId: s.trip_id, name: s.name, suggestion: s.key });
+    setFormTrip(s.trip_id);
+    setChosen(null);
     setDraft({ lat: s.lat, lng: s.lng, country: s.country });
     setFocus({ lat: s.lat, lng: s.lng, k: 5 });
   }
@@ -174,6 +206,8 @@ export default function AtlasClient({
   function startAdding(trip?: TripLite) {
     setSelected(null);
     setDraft(null);
+    setFormTrip(trip?.id ?? null);
+    setChosen(null);
     setAdding({ tripId: trip?.id ?? null, name: trip?.name ?? "" });
   }
 
@@ -205,7 +239,11 @@ export default function AtlasClient({
         focus={focus}
         suggested={suggestedPins}
         onSelect={(id) => select(id)}
-        onPick={setDraft}
+        onPick={(p) => {
+          // A pin dropped by hand isn't the picked suggestion any more.
+          setChosen(null);
+          setDraft(p);
+        }}
         onSuggest={reviewSuggestion}
       />
 
@@ -217,7 +255,15 @@ export default function AtlasClient({
               trips={trips}
               initial={adding}
               draft={draft}
+              suggestions={tripSuggestions}
+              chosen={chosen}
+              onTrip={(id) => {
+                setFormTrip(id);
+                setChosen(null);
+              }}
+              onChoose={choose}
               onLocate={(p) => {
+                setChosen(null);
                 setDraft({ ...p, country: "" });
                 setFocus({ ...p, k: 6 });
               }}
@@ -586,12 +632,22 @@ function AddPlace({
   trips,
   initial,
   draft,
+  suggestions,
+  chosen,
+  onTrip,
+  onChoose,
   onLocate,
   onDone,
 }: {
   trips: TripLite[];
   initial: { tripId: number | null; name: string };
   draft: { lat: number; lng: number; country: string } | null;
+  /** The picked trip's suggested places (top few towns on its calendar). */
+  suggestions: { list: PinSuggestion[]; loading: boolean };
+  /** The suggestion last picked (in the form or on the map): names the place. */
+  chosen: PinSuggestion | null;
+  onTrip: (id: number | null) => void;
+  onChoose: (s: PinSuggestion) => void;
   onLocate: (p: { lat: number; lng: number }) => void;
   onDone: (id: number | null) => void;
 }) {
@@ -604,8 +660,15 @@ function AddPlace({
 
   // A click on the map names the place after its country until a name is typed.
   useEffect(() => {
-    if (draft?.country && !typed.current) setName(draft.country);
-  }, [draft]);
+    if (draft?.country && !typed.current && !chosen) setName(draft.country);
+  }, [draft, chosen]);
+
+  // Picking a suggestion names the place after its town (adjusting state while rendering).
+  const [named, setNamed] = useState<string | null>(null);
+  if (chosen && chosen.key !== named) {
+    setNamed(chosen.key);
+    setName(chosen.name);
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -624,6 +687,47 @@ function AddPlace({
   return (
     <form onSubmit={save} className={`${cardCls} flex flex-col gap-3`}>
       <h2 className="text-sm font-medium text-prose">New place</h2>
+      <TripSelect
+        trips={trips}
+        value={tripId}
+        onChange={(id) => {
+          setTripId(id);
+          onTrip(id);
+        }}
+      />
+      {tripId != null && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs text-faint">
+            {suggestions.list.length
+              ? "Suggested from this trip's calendar — pick one, or put the pin anywhere:"
+              : suggestions.loading
+                ? "Looking at this trip's calendar…"
+                : "Nothing on this trip's calendar to suggest (or it's all pinned already)."}
+          </p>
+          {suggestions.list.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {suggestions.list.map((s) => {
+                const on = chosen?.key === s.key;
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => onChoose(s)}
+                    title={s.titles.join(", ")}
+                    className={`rounded-full border px-2.5 py-1 text-left text-xs transition-colors ${
+                      on ? "border-accent bg-lift text-prose" : "border-dashed border-line text-subtle hover:border-accent hover:text-prose"
+                    }`}
+                  >
+                    📍 {s.name}
+                    {s.country && <span className="text-faint">, {s.country}</span>}
+                    {s.nights > 0 && <span className="text-faint"> · {s.nights === 1 ? "1 night" : `${s.nights} nights`}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       <p className="text-xs text-faint">
         {draft ? (
           <>
@@ -652,7 +756,6 @@ function AddPlace({
         className={inputCls}
         required
       />
-      <TripSelect trips={trips} value={tripId} onChange={setTripId} />
       <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" rows={2} className={inputCls} />
       {error && <p className="text-xs text-[#e07a6a]">{error}</p>}
       <div className="flex items-center gap-3">
