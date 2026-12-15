@@ -1,4 +1,5 @@
 import type { Client, InStatement } from "@libsql/client";
+import { removePhotos } from "./atlas";
 import { getTravelDb } from "./db";
 
 /**
@@ -37,12 +38,17 @@ const KINDS: Record<string, { noun: string; label: (r: Row) => string; tripCol?:
   trip_idea_items: { noun: "Idea", label: (r) => String(r.text), tripCol: "trip_id" },
   travel_todos: { noun: "To-do", label: (r) => String(r.text), tripCol: "trip_id" },
   estimates: { noun: "Monthly estimate", label: (r) => String(r.category) },
+  atlas_places: { noun: "Atlas place", label: (r) => String(r.name), tripCol: "trip_id" },
+  atlas_memories: {
+    noun: "Atlas memory",
+    label: (r) => `${r.kind === "photo" ? "Photo" : r.kind === "link" ? "Link" : "Note"}${r.caption ? `: ${r.caption}` : ""}`,
+  },
 };
 
 /** Rows deleted along with a trip (ON DELETE CASCADE), parents before children. */
 const TRIP_CASCADE = ["trip_events", "trip_days", "trip_bookings", "trip_ideas", "trip_idea_items", "trip_estimated_expenses"];
 /** Rows that keep existing when their trip is deleted, but lose the link (ON DELETE SET NULL). */
-const TRIP_SET_NULL = ["expenses", "travel_todos"];
+const TRIP_SET_NULL = ["expenses", "travel_todos", "atlas_places"];
 
 async function select(db: Client, sql: string, args: (string | number)[]): Promise<Row[]> {
   const rs = await db.execute({ sql, args });
@@ -67,6 +73,8 @@ async function snapshot(db: Client, table: string, row: Row): Promise<Snapshot> 
     }
   } else if (table === "trip_events") {
     snap.rows.push({ table: "trip_flights", rows: await select(db, "SELECT * FROM trip_flights WHERE event_id = ?", [id]) });
+  } else if (table === "atlas_places") {
+    snap.rows.push({ table: "atlas_memories", rows: await select(db, "SELECT * FROM atlas_memories WHERE place_id = ?", [id]) });
   }
   return snap;
 }
@@ -84,7 +92,12 @@ export async function deleteToBin(table: string, id: number, user: string): Prom
   }
   const [row] = await select(db, `SELECT * FROM ${table} WHERE id = ?`, [id]);
   if (!row) return;
-  const tripId = kind.tripCol && row[kind.tripCol] != null ? Number(row[kind.tripCol]) : null;
+  let tripId = kind.tripCol && row[kind.tripCol] != null ? Number(row[kind.tripCol]) : null;
+  // An Atlas memory belongs to its place's trip (so the bin hides it with a hidden trip).
+  if (table === "atlas_memories") {
+    const [place] = await select(db, "SELECT trip_id FROM atlas_places WHERE id = ?", [Number(row.place_id)]);
+    tripId = place?.trip_id != null ? Number(place.trip_id) : null;
+  }
   let tripName = "";
   if (table === "trips") tripName = String(row.name);
   else if (tripId != null) tripName = String((await select(db, "SELECT name FROM trips WHERE id = ?", [tripId]))[0]?.name ?? "");
@@ -169,13 +182,16 @@ export async function restoreFromBin(id: number): Promise<{ ok: true } | { error
   if (main.trip_id != null && table !== "trips") {
     const trip = await select(db, "SELECT id FROM trips WHERE id = ?", [Number(main.trip_id)]);
     if (!trip.length) {
-      if (table === "expenses" || table === "travel_todos") main.trip_id = null; // these can live without a trip
+      if (table === "expenses" || table === "travel_todos" || table === "atlas_places") main.trip_id = null; // these can live without a trip
       else return { error: `Its trip "${entry.trip_name || main.trip_id}" was deleted too — restore the trip first` };
     }
   }
   if (main.person_id != null) {
     const person = await select(db, "SELECT id FROM people WHERE id = ?", [Number(main.person_id)]);
     if (!person.length) return { error: "The person it belonged to no longer exists" };
+  }
+  if (table === "atlas_memories" && !(await select(db, "SELECT id FROM atlas_places WHERE id = ?", [Number(main.place_id)])).length) {
+    return { error: "Its Atlas place was deleted too — restore the place first" };
   }
   if ((await select(db, `SELECT id FROM ${table} WHERE id = ?`, [Number(main.id)])).length) {
     return { error: "It's already back" };
@@ -210,7 +226,12 @@ export async function restoreFromBin(id: number): Promise<{ ok: true } | { error
 /** Deletes a bin entry for good — the only way anything is permanently deleted. */
 export async function purgeFromBin(id: number): Promise<boolean> {
   const db = await getTravelDb();
-  if (!(await binEntry(db, id))) return false;
+  const entry = await binEntry(db, id);
+  if (!entry) return false;
   await db.execute({ sql: "DELETE FROM trash WHERE id = ?", args: [id] });
+  // Uploaded Atlas photos stay in the Blob store while in the bin (so they can come back); now they go too.
+  const snap = JSON.parse(String(entry.data)) as Snapshot;
+  const photos = snap.rows.filter((r) => r.table === "atlas_memories").flatMap((r) => r.rows.map((m) => String(m.blob_path ?? "")));
+  await removePhotos(photos);
   return true;
 }

@@ -161,6 +161,36 @@ const SCHEMA = [
     done INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // The Atlas page: places we've been, pinned on the world map. trip_id
+  // optionally ties a place to a trip; lat/lng are where the pin sits.
+  `CREATE TABLE IF NOT EXISTS atlas_places (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    trip_id INTEGER REFERENCES trips(id) ON DELETE SET NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // Keepsakes on a place: kind 'photo' (uploaded to Vercel Blob, private —
+  // blob_path — or an image URL), 'link' (an album, video, post…) or 'note'.
+  `CREATE TABLE IF NOT EXISTS atlas_memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    place_id INTEGER NOT NULL REFERENCES atlas_places(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('photo','link','note')),
+    url TEXT NOT NULL DEFAULT '',
+    blob_path TEXT NOT NULL DEFAULT '',
+    caption TEXT NOT NULL DEFAULT '',
+    taken TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // Itinerary emails sent (lib/mail.ts): for the hourly limit and "last sent".
+  `CREATE TABLE IF NOT EXISTS itinerary_sends (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER NOT NULL,
+    sent_by TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   // The bin (lib/trash.ts): everything deleted in the app, as JSON snapshots
   // (a trip with its whole calendar), until it's restored or deleted from the
   // bin. Nothing empties it automatically. trip_id has no foreign key on
@@ -222,6 +252,13 @@ async function migrate(client: Client): Promise<void> {
   if (!haveTrip.has("show_route")) await client.execute("ALTER TABLE trips ADD COLUMN show_route INTEGER NOT NULL DEFAULT 0");
   // 1 = the trip page's map is switched off (for trips where it isn't useful).
   if (!haveTrip.has("hide_map")) await client.execute("ALTER TABLE trips ADD COLUMN hide_map INTEGER NOT NULL DEFAULT 0");
+  // 1 = send this trip's emails automatically (weekly progress updates, then daily the week before; lib/trip-emails.ts).
+  if (!haveTrip.has("auto_email")) await client.execute("ALTER TABLE trips ADD COLUMN auto_email INTEGER NOT NULL DEFAULT 1");
+  // What each itinerary send was: 'manual' (the Send button), 'progress' (weekly) or 'countdown' (daily, the week before).
+  const sendCols = await client.execute("PRAGMA table_info(itinerary_sends)");
+  if (!sendCols.rows.some((r) => String(r.name) === "kind")) {
+    await client.execute("ALTER TABLE itinerary_sends ADD COLUMN kind TEXT NOT NULL DEFAULT 'manual'");
+  }
   // 1 = hidden: the trip and everything tied to it (expenses, estimates, to-dos,
   // calendar, map, feeds) is left out everywhere until it's unhidden on /admin.
   if (!haveTrip.has("hidden")) await client.execute("ALTER TABLE trips ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");

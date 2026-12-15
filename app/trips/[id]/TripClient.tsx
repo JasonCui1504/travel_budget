@@ -3,11 +3,14 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFlight } from "@/lib/flight";
 import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import type { DayWeather } from "@/lib/weather";
+import type { AtlasPlace } from "@/lib/atlas";
+import EmailItinerary from "./EmailItinerary";
+import TripPhotos from "./TripPhotos";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "../../FlightFields";
 import { Linkified } from "./Linkified";
@@ -358,6 +361,7 @@ export default function TripClient({
   ideas,
   estimates,
   calendarToken,
+  atlas,
 }: {
   trip: Trip;
   events: TripEvent[];
@@ -369,6 +373,8 @@ export default function TripClient({
   ideas: TripIdea[];
   estimates: EstimatedExpense[];
   calendarToken: string;
+  /** This trip's places on the Atlas, for the photos drawer. */
+  atlas: AtlasPlace[];
 }) {
   const router = useRouter();
   const phone = usePhone();
@@ -388,6 +394,8 @@ export default function TripClient({
   // An idea being dragged over the calendar: where it would land.
   const [dropAt, setDropAt] = useState<{ date: string; hour: number } | null>(null);
   const [menu, setMenu] = useState(false);
+  const [emailing, setEmailing] = useState(false);
+  const closeEmail = useCallback(() => setEmailing(false), []);
   // Edit mode: empty day sections opened with their "+" button ("date|section").
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
   const [weather, setWeather] = useState<{
@@ -1533,6 +1541,15 @@ export default function TripClient({
               </button>
             ))}
           </div>
+          <TripPhotos tripId={trip.id} places={atlas} />
+          <button
+            onClick={() => setEmailing(true)}
+            aria-label="Email itinerary"
+            title="Email itinerary"
+            className="rounded border border-line px-2.5 py-1 text-sm leading-none text-subtle transition-colors hover:text-prose"
+          >
+            ✉️
+          </button>
           <div className="relative">
             <button
               onClick={() => setMenu(!menu)}
@@ -1544,6 +1561,7 @@ export default function TripClient({
             </button>
             {menu && tripMenu()}
           </div>
+          {emailing && <EmailItinerary tripId={trip.id} onClose={closeEmail} />}
         </div>
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}

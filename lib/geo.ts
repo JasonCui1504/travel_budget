@@ -387,3 +387,59 @@ export async function suggestPlaces(db: Client, q: string, near: Point | null): 
   }
   return out;
 }
+
+export type Town = { name: string; country: string };
+
+const townKey = (p: Point) => `@town ${p.lat.toFixed(2)},${p.lng.toFixed(2)}`;
+
+/**
+ * The town or city at a point (Nominatim reverse lookup at city level), for
+ * naming suggested Atlas pins. Cached in geocode_cache under "@town lat,lng"
+ * (2 decimals, about a kilometre), with the label stored as "name|country".
+ * Looks up at most `budget` new points; a missing entry means not yet looked up.
+ */
+export async function towns(db: Client, points: Point[], budget: number) {
+  const keys = [...new Set(points.map(townKey))];
+  const out = new Map<string, Town | null>();
+  for (let i = 0; i < keys.length; i += 200) {
+    const chunk = keys.slice(i, i + 200);
+    const rs = await db.execute({
+      sql: `SELECT query, found, label FROM geocode_cache WHERE query IN (${chunk.map(() => "?").join(",")})`,
+      args: chunk,
+    });
+    for (const r of rs.rows) {
+      const [name, country = ""] = String(r.label ?? "").split("|");
+      out.set(String(r.query), Number(r.found) && name ? { name, country } : null);
+    }
+  }
+  let pending = 0;
+  let first = true;
+  for (const p of points) {
+    const k = townKey(p);
+    if (out.has(k)) continue;
+    if (budget <= 0) {
+      pending++;
+      continue;
+    }
+    budget--;
+    if (!first) await sleep(1100);
+    first = false;
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${p.lat.toFixed(4)}&lon=${p.lng.toFixed(4)}`;
+      const res = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en" }, signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error(`Nominatim ${res.status}`);
+      const hit = (await res.json()) as { name?: string; address?: Record<string, string> };
+      const a = hit.address ?? {};
+      const name = a.city ?? a.town ?? a.village ?? a.municipality ?? hit.name ?? a.county ?? a.state ?? "";
+      const town = name ? { name, country: a.country ?? "" } : null;
+      await db.execute({
+        sql: `INSERT OR REPLACE INTO geocode_cache (query, found, lat, lng, label) VALUES (?, ?, ?, ?, ?)`,
+        args: [k, town ? 1 : 0, p.lat, p.lng, town ? `${town.name}|${town.country}` : ""],
+      });
+      out.set(k, town);
+    } catch {
+      pending++; // Network trouble: try again on the next request.
+    }
+  }
+  return { get: (p: Point) => out.get(townKey(p)), pending };
+}
