@@ -1,7 +1,7 @@
 "use client";
 
 import { geoNaturalEarth1 } from "d3-geo";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import world from "@/lib/world.json";
 
 // A hand-drawn-style world map in SVG (Natural Earth countries, pre-projected
@@ -147,7 +147,43 @@ export default function WorldMap({
   const [hoverSuggest, setHoverSuggest] = useState<string | null>(null);
   /** Countries holding a pin: "been" wins over "planned" when a country has both. */
   const [visited, setVisited] = useState<Map<string, "been" | "planned">>(new Map());
-  const [animate, setAnimate] = useState(false);
+  // Flights between views are animated frame by frame (not with a CSS
+  // transition), so the names and pins are always drawn for where the map is
+  // right now, not where it's heading.
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+  const frame = useRef<number | null>(null);
+  const stopFlying = useCallback(() => {
+    if (frame.current != null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  }, []);
+  const flyTo = useCallback(
+    (target: View) => {
+      stopFlying();
+      const from = viewRef.current;
+      // Glide the centre and zoom (zooming at an even rate), easing out.
+      const centre = (v: View) => [(MAP_W / 2 - v.x) / v.k, (MAP_H / 2 - v.y) / v.k];
+      const [ax, ay] = centre(from);
+      const [bx, by] = centre(target);
+      const start = performance.now();
+      // With reduced motion, jump straight there (on the next frame).
+      const ms = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 1 : 550;
+      const step = (now: number) => {
+        const t = Math.min(1, (now - start) / ms);
+        const e = 1 - (1 - t) ** 3;
+        const k = from.k * (target.k / from.k) ** e;
+        const cx = ax + (bx - ax) * e;
+        const cy = ay + (by - ay) * e;
+        setView(t < 1 ? clampView({ k, x: MAP_W / 2 - cx * k, y: MAP_H / 2 - cy * k }) : target);
+        frame.current = t < 1 ? requestAnimationFrame(step) : null;
+      };
+      frame.current = requestAnimationFrame(step);
+    },
+    [stopFlying]
+  );
+  useEffect(() => stopFlying, [stopFlying]);
   /** The quick view last picked; cleared once the map is moved by hand. */
   const [region, setRegion] = useState<string | null>("world");
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -190,18 +226,21 @@ export default function WorldMap({
     setVisited(lit);
   }, [pins]);
 
-  // Fly to a newly requested point (adjusting state while rendering, not in an effect).
+  // Fly to a newly requested point (noticed while rendering; the flight starts in an effect).
   const [flewTo, setFlewTo] = useState<typeof focus>(null);
+  const [flight, setFlight] = useState<View | null>(null);
   if (focus !== flewTo) {
     setFlewTo(focus);
     if (focus) {
       const [px, py] = project(focus.lat, focus.lng);
       const k = Math.max(view.k, focus.k ?? 4);
-      setAnimate(true);
       setRegion(null);
-      setView(clampView({ k, x: MAP_W / 2 - px * k, y: MAP_H / 2 - py * k }));
+      setFlight(clampView({ k, x: MAP_W / 2 - px * k, y: MAP_H / 2 - py * k }));
     }
   }
+  useEffect(() => {
+    if (flight) flyTo(flight);
+  }, [flight, flyTo]);
 
   /** A screen point in map (viewBox) units. */
   function toSvg(clientX: number, clientY: number): [number, number] {
@@ -212,27 +251,34 @@ export default function WorldMap({
     return [p.x, p.y];
   }
 
-  function zoomAt(cx: number, cy: number, factor: number, smooth = false) {
-    setAnimate(smooth);
-    setRegion(null);
-    setView((v) => {
-      const k = Math.min(MAX_K, Math.max(1, v.k * factor));
-      const f = k / v.k;
-      return clampView({ k, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f });
-    });
-  }
+  const zoomAt = useCallback(
+    (cx: number, cy: number, factor: number, smooth = false) => {
+      setRegion(null);
+      const zoomed = (v: View) => {
+        const k = Math.min(MAX_K, Math.max(1, v.k * factor));
+        const f = k / v.k;
+        return clampView({ k, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f });
+      };
+      if (smooth) return flyTo(zoomed(viewRef.current));
+      stopFlying();
+      setView(zoomed);
+    },
+    [flyTo, stopFlying]
+  );
 
   // Wheel zoom needs a non-passive listener to stop the page scrolling.
   useEffect(() => {
     const el = svg.current!;
     function wheel(e: WheelEvent) {
       e.preventDefault();
-      const [cx, cy] = toSvg(e.clientX, e.clientY);
-      zoomAt(cx, cy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)));
+      const m = el.getScreenCTM();
+      if (!m) return;
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+      zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)));
     }
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
-  }, []);
+  }, [zoomAt]);
 
   function down(e: React.PointerEvent) {
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -245,7 +291,7 @@ export default function WorldMap({
       const [a, b] = [...pointers.current.values()];
       gesture.current = { moved: 99, pinch: Math.hypot(a.x - b.x, a.y - b.y) };
     }
-    setAnimate(false);
+    stopFlying();
   }
 
   function move(e: React.PointerEvent) {
@@ -344,7 +390,6 @@ export default function WorldMap({
 
   const hovered: { lat: number; lng: number; label: string } | undefined =
     suggested.find((s) => s.key === hoverSuggest) ?? pins.find((p) => p.id === (hover ?? selected));
-  const ease = animate ? "transform 450ms cubic-bezier(.2,.7,.2,1)" : undefined;
 
   return (
     <div className="flex flex-col gap-2">
@@ -354,12 +399,11 @@ export default function WorldMap({
           <button
             key={r.id}
             onClick={() => {
-              setAnimate(true);
-              setView(r.box ? fitBox(r.box) : { x: 0, y: 0, k: 1 });
+              flyTo(r.box ? fitBox(r.box) : { x: 0, y: 0, k: 1 });
               setRegion(r.id);
             }}
             aria-pressed={region === r.id}
-            className={`shrink-0 rounded-full border px-3 py-1 whitespace-nowrap transition-colors ${
+            className={`shrink-0 rounded-full border px-3 py-1 whitespace-nowrap ${
               region === r.id ? "border-[#7fd3a0] bg-[#7fd3a0] font-medium text-[#0a0e0d]" : "border-line text-subtle hover:border-accent hover:text-prose"
             }`}
           >
@@ -396,7 +440,7 @@ export default function WorldMap({
           </radialGradient>
         </defs>
         <g
-          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0", transition: ease }}
+          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
         >
           {/* The sea: a touch of blue-green inside the globe's outline, so the land reads clearly. */}
           <path d={world.sphere} fill="#0d1a1a" stroke="#1c2b29" strokeWidth={0.8 / view.k} />
@@ -424,7 +468,7 @@ export default function WorldMap({
         </g>
 
         {/* Names stay the same size at every zoom too: continents when zoomed out, then countries big enough to hold theirs. */}
-        <g pointerEvents="none" style={{ transition: ease }}>
+        <g pointerEvents="none">
           {labels.map((l) => (
             <text
               key={l.key}
@@ -439,7 +483,6 @@ export default function WorldMap({
               strokeWidth={3}
               strokeLinejoin="round"
               paintOrder="stroke"
-              style={{ transition: ease }}
             >
               {l.continent ? l.text.toUpperCase() : l.text}
             </text>
@@ -447,7 +490,7 @@ export default function WorldMap({
         </g>
 
         {/* Pins stay the same size at every zoom, so they're drawn outside the scaled group. */}
-        <g style={{ transition: ease }}>
+        <g>
           {suggested.map((s) => {
             const [x, y] = at(s.lat, s.lng);
             const hot = s.key === hoverSuggest;
@@ -456,7 +499,7 @@ export default function WorldMap({
                 key={s.key}
                 data-suggest={s.key}
                 transform={`translate(${x} ${y}) scale(${u})`}
-                style={{ transition: ease, cursor: "pointer" }}
+                style={{ cursor: "pointer" }}
                 onPointerEnter={() => setHoverSuggest(s.key)}
                 onPointerLeave={() => setHoverSuggest((h) => (h === s.key ? null : h))}
               >
@@ -484,7 +527,7 @@ export default function WorldMap({
                 key={p.id}
                 data-pin={p.id}
                 transform={`translate(${x} ${y}) scale(${u})`}
-                style={{ transition: ease, cursor: adding ? "crosshair" : "pointer" }}
+                style={{ cursor: adding ? "crosshair" : "pointer" }}
                 onPointerEnter={() => setHover(p.id)}
                 onPointerLeave={() => setHover((h) => (h === p.id ? null : h))}
               >
@@ -553,8 +596,7 @@ export default function WorldMap({
         <button
           title="Whole world"
           onClick={() => {
-            setAnimate(true);
-            setView({ x: 0, y: 0, k: 1 });
+            flyTo({ x: 0, y: 0, k: 1 });
             setRegion("world");
           }}
           className="h-7 w-7 text-xs hover:bg-lift hover:text-prose sm:h-8 sm:w-8"
