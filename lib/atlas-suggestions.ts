@@ -74,7 +74,9 @@ export async function suggestPins(
   db: Client,
   trips: TripLite[],
   pinned: PlaceLite[],
-  budget = { places: 3, towns: 3 }
+  budget = { places: 3, towns: 3 },
+  /** At most this many (the busiest towns first within each trip). */
+  max = MAX
 ): Promise<{ suggestions: PinSuggestion[]; pending: number }> {
   if (!trips.length) return { suggestions: [], pending: 0 };
   // Stops only: no routes needed.
@@ -96,7 +98,7 @@ export async function suggestPins(
       if (!isPinned(trip.id, at)) candidates.push({ ...c, at });
     }
   }
-  const shortlist = candidates.slice(0, MAX);
+  const shortlist = candidates.slice(0, max);
   const named = await towns(db, shortlist.map((c) => c.lead), budget.towns);
 
   const suggestions: PinSuggestion[] = [];
