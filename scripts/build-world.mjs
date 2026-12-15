@@ -23,9 +23,30 @@ const path = geoPath(projection).digits(1);
 const [[, y0], [, y1]] = path.bounds({ type: "FeatureCollection", features: all });
 const height = Math.ceil(y1 + Math.max(0, -y0)) + 2;
 
+/**
+ * Where a country's name goes: the middle of its biggest piece (so France's
+ * label sits in France, not between it and French Guiana), and its drawn area,
+ * so the page can show names only once a country is big enough on screen.
+ */
+function label(f) {
+  const polys = f.geometry.type === "MultiPolygon" ? f.geometry.coordinates : [f.geometry.coordinates];
+  let best = null;
+  let bestArea = -1;
+  for (const coordinates of polys) {
+    const piece = { type: "Feature", geometry: { type: "Polygon", coordinates } };
+    const a = path.area(piece);
+    if (a > bestArea) {
+      best = piece;
+      bestArea = a;
+    }
+  }
+  const [lx, ly] = path.centroid(best);
+  return { lx: +lx.toFixed(1), ly: +ly.toFixed(1), a: Math.round(path.area(f)) };
+}
+
 const countries = all
   // Ids are ISO numeric codes, which a few territories share with their country: keep them unique.
-  .map((f, i) => ({ id: `${f.id ?? "x"}-${i}`, name: f.properties.name, d: path(f) }))
+  .map((f, i) => ({ id: `${f.id ?? "x"}-${i}`, name: f.properties.name, d: path(f), ...label(f) }))
   .filter((c) => c.d);
 const out = {
   width: WIDTH,

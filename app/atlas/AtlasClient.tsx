@@ -257,7 +257,6 @@ export default function AtlasClient({
         </span>
       </div>
 
-      <div className={`rounded-lg transition-shadow ${adding ? "shadow-[0_0_0_2px_#f0c674,0_0_24px_-4px_rgba(240,198,116,0.45)]" : ""}`}>
       <WorldMap
         pins={pins}
         selected={selected}
@@ -273,7 +272,6 @@ export default function AtlasClient({
         }}
         onSuggest={reviewSuggestion}
       />
-      </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div>

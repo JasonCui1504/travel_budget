@@ -24,6 +24,50 @@ export type SuggestedPin = { key: string; lat: number; lng: number; label: strin
 type View = { x: number; y: number; k: number };
 
 const MAX_K = 40;
+
+/** Quick views: [west, south, east, north] in degrees. */
+const REGIONS: { id: string; label: string; box: [number, number, number, number] | null }[] = [
+  { id: "world", label: "World", box: null },
+  { id: "na", label: "North America", box: [-168, 7, -52, 72] },
+  { id: "sa", label: "South America", box: [-82, -56, -34, 13] },
+  { id: "eu", label: "Europe", box: [-25, 34, 42, 71] },
+  { id: "af", label: "Africa", box: [-18, -35, 52, 38] },
+  { id: "as", label: "Asia", box: [26, -11, 150, 62] },
+  { id: "oc", label: "Oceania", box: [110, -48, 180, 0] },
+];
+
+/** Continent names, shown only on the zoomed-out map. */
+const CONTINENTS: { name: string; lat: number; lng: number }[] = [
+  { name: "North America", lat: 47, lng: -102 },
+  { name: "South America", lat: -14, lng: -60 },
+  { name: "Europe", lat: 54, lng: 18 },
+  { name: "Africa", lat: 6, lng: 20 },
+  { name: "Asia", lat: 46, lng: 92 },
+  { name: "Oceania", lat: -26, lng: 134 },
+];
+
+/** Shorter names for labels. */
+const SHORT: Record<string, string> = {
+  "United States of America": "United States",
+  "Central African Rep.": "C. African Rep.",
+  "Dem. Rep. Congo": "DR Congo",
+  "Bosnia and Herz.": "Bosnia",
+  "United Arab Emirates": "UAE",
+};
+
+/** The view that fits a lat/lng box in the frame. */
+function fitBox([w, s, e, n]: [number, number, number, number]): View {
+  // The projection curves, so sample the box rather than just its corners.
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= 8; i++) {
+    for (let j = 0; j <= 8; j++) pts.push(project(s + ((n - s) * i) / 8, w + ((e - w) * j) / 8));
+  }
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const k = Math.min(MAX_K, Math.max(1, Math.min(MAP_W / (x1 - x0), MAP_H / (y1 - y0)) * 0.94));
+  return clampView({ k, x: MAP_W / 2 - ((x0 + x1) / 2) * k, y: MAP_H / 2 - ((y0 + y1) / 2) * k });
+}
 const clampView = (v: View): View => {
   const k = Math.min(MAX_K, Math.max(1, v.k));
   // Keep the map covering the frame (no panning off into empty space).
@@ -63,6 +107,8 @@ export default function WorldMap({
   const [hoverSuggest, setHoverSuggest] = useState<string | null>(null);
   const [visited, setVisited] = useState<Set<string>>(new Set());
   const [animate, setAnimate] = useState(false);
+  /** The quick view last picked; cleared once the map is moved by hand. */
+  const [region, setRegion] = useState<string | null>("world");
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ moved: number; pinch?: number; pin?: number; suggest?: string } | null>(null);
   // Map units per screen pixel, so pins and labels keep the same on-screen size on any screen.
@@ -99,6 +145,7 @@ export default function WorldMap({
       const [px, py] = project(focus.lat, focus.lng);
       const k = Math.max(view.k, focus.k ?? 4);
       setAnimate(true);
+      setRegion(null);
       setView(clampView({ k, x: MAP_W / 2 - px * k, y: MAP_H / 2 - py * k }));
     }
   }
@@ -114,6 +161,7 @@ export default function WorldMap({
 
   function zoomAt(cx: number, cy: number, factor: number, smooth = false) {
     setAnimate(smooth);
+    setRegion(null);
     setView((v) => {
       const k = Math.min(MAX_K, Math.max(1, v.k * factor));
       const f = k / v.k;
@@ -163,6 +211,7 @@ export default function WorldMap({
     const [x0, y0] = toSvg(prev.x, prev.y);
     const [x1, y1] = toSvg(now.x, now.y);
     gesture.current.moved += Math.hypot(now.x - prev.x, now.y - prev.y);
+    if (gesture.current.moved > 6) setRegion(null);
     setView((v) => clampView({ ...v, x: v.x + x1 - x0, y: v.y + y1 - y0 }));
   }
 
@@ -209,12 +258,67 @@ export default function WorldMap({
     const [px, py] = project(lat, lng);
     return [view.x + px * view.k, view.y + py * view.k];
   };
+  const labels = useMemo(() => {
+    const out: { key: string; text: string; x: number; y: number; continent?: boolean; lit?: boolean }[] = [];
+    if (view.k < 1.7) {
+      for (const c of CONTINENTS) {
+        const [px, py] = project(c.lat, c.lng);
+        out.push({ key: c.name, text: c.name, x: view.x + px * view.k, y: view.y + py * view.k, continent: true });
+      }
+      return out;
+    }
+    // Biggest countries first; a name is skipped if the country is too small for it on screen or it would overlap one already placed.
+    const placed: [number, number, number, number][] = [];
+    const px2 = (view.k / u) ** 2; // map-unit area → screen px²
+    for (const c of [...world.countries].sort((a, b) => b.a - a.a)) {
+      const text = SHORT[c.name] ?? c.name;
+      const wPx = text.length * 5.6 + 6;
+      const areaPx = c.a * px2;
+      if (areaPx < 700 || areaPx < wPx * wPx * 0.45) continue;
+      const x = view.x + c.lx * view.k;
+      const y = view.y + c.ly * view.k;
+      const hw = (wPx / 2) * u;
+      const hh = 7 * u;
+      // Whole names only: none cut off at the frame's edge.
+      if (x - hw < 0 || x + hw > MAP_W || y - hh < 0 || y + hh > MAP_H) continue;
+      const box: [number, number, number, number] = [x - hw, y - hh, x + hw, y + hh];
+      if (placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      placed.push(box);
+      out.push({ key: c.id, text, x, y, lit: visited.has(c.id) });
+    }
+    return out;
+  }, [view, u, visited]);
+
   const hovered: { lat: number; lng: number; label: string } | undefined =
     suggested.find((s) => s.key === hoverSuggest) ?? pins.find((p) => p.id === (hover ?? selected));
   const ease = animate ? "transform 450ms cubic-bezier(.2,.7,.2,1)" : undefined;
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-line bg-[#0a0e0d]">
+    <div className="flex flex-col gap-2">
+      <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5 text-xs" role="group" aria-label="Map views">
+        {REGIONS.map((r) => (
+          <button
+            key={r.id}
+            onClick={() => {
+              setAnimate(true);
+              setView(r.box ? fitBox(r.box) : { x: 0, y: 0, k: 1 });
+              setRegion(r.id);
+            }}
+            aria-pressed={region === r.id}
+            className={`shrink-0 rounded-full border px-3 py-1 whitespace-nowrap transition-colors ${
+              region === r.id ? "border-[#7fd3a0] bg-[#7fd3a0] font-medium text-[#0a0e0d]" : "border-line text-subtle hover:border-accent hover:text-prose"
+            }`}
+          >
+            {r.label}
+          </button>
+        ))}
+      </div>
+
+      <div
+        className={`relative overflow-hidden rounded-lg border bg-[#090d0c] transition-shadow ${
+          adding ? "border-[#f0c674] shadow-[0_0_0_1px_#f0c674,0_0_24px_-4px_rgba(240,198,116,0.45)]" : "border-line"
+        }`}
+      >
       <svg
         ref={svg}
         viewBox={`0 0 ${MAP_W} ${MAP_H}`}
@@ -238,7 +342,9 @@ export default function WorldMap({
         <g
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0", transition: ease }}
         >
-          <path d={world.graticule} fill="none" stroke="#16201b" strokeWidth={0.5 / view.k} />
+          {/* The sea: a touch of blue-green inside the globe's outline, so the land reads clearly. */}
+          <path d={world.sphere} fill="#0d1a1a" stroke="#1c2b29" strokeWidth={0.8 / view.k} />
+          <path d={world.graticule} fill="none" stroke="#172624" strokeWidth={0.5 / view.k} />
           {world.countries.map((c) => {
             const lit = visited.has(c.id);
             return (
@@ -249,15 +355,38 @@ export default function WorldMap({
                   else countryEls.current.delete(c.id);
                 }}
                 d={c.d}
-                fill={lit ? "#2d5a42" : "#1d2a23"}
-                stroke={lit ? "#4f8f69" : "#314038"}
-                strokeWidth={(lit ? 0.7 : 0.45) / view.k}
+                fill={lit ? "#2f6247" : "#25342c"}
+                stroke={lit ? "#5aa27a" : "#3e5147"}
+                strokeWidth={(lit ? 0.8 : 0.55) / view.k}
                 strokeLinejoin="round"
               >
                 <title>{c.name}</title>
               </path>
             );
           })}
+        </g>
+
+        {/* Names stay the same size at every zoom too: continents when zoomed out, then countries big enough to hold theirs. */}
+        <g pointerEvents="none" style={{ transition: ease }}>
+          {labels.map((l) => (
+            <text
+              key={l.key}
+              transform={`translate(${l.x} ${l.y}) scale(${u})`}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fontSize={l.continent ? 10.5 : 10}
+              letterSpacing={l.continent ? "0.18em" : undefined}
+              fontWeight={l.continent ? 600 : 400}
+              fill={l.continent ? "#6f8f7f" : l.lit ? "#c9e6d3" : "#94ab9f"}
+              stroke="#0d1a1a"
+              strokeWidth={3}
+              strokeLinejoin="round"
+              paintOrder="stroke"
+              style={{ transition: ease }}
+            >
+              {l.continent ? l.text.toUpperCase() : l.text}
+            </text>
+          ))}
         </g>
 
         {/* Pins stay the same size at every zoom, so they're drawn outside the scaled group. */}
@@ -363,6 +492,7 @@ export default function WorldMap({
           onClick={() => {
             setAnimate(true);
             setView({ x: 0, y: 0, k: 1 });
+            setRegion("world");
           }}
           className="h-7 w-7 text-xs hover:bg-lift hover:text-prose sm:h-8 sm:w-8"
         >
@@ -378,6 +508,7 @@ export default function WorldMap({
           {draft ? "Pin dropped — click again to move it" : "Click the map where you went"}
         </div>
       )}
+      </div>
     </div>
   );
 }
