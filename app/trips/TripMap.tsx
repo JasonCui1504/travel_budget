@@ -127,8 +127,9 @@ export function TripMap({ tripId, dates, tripName = "trip" }: { tripId: number; 
   const totalMin = driving.reduce((s, l) => s + (l.minutes ?? 0), 0);
   const totalKm = driving.reduce((s, l) => s + l.km, 0);
 
+  // minmax(0,…) columns: a long stop name truncates instead of widening the page on a phone.
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div className="isolate h-[360px] overflow-hidden rounded-md border border-line sm:h-[420px]">
         <MapContainer center={points[0]} zoom={10} scrollWheelZoom={false} className="h-full w-full" style={{ background: "#0d1110" }}>
           <Tiles />
@@ -327,7 +328,7 @@ export function AllTripsMap({ trips, today }: { trips: TripRef[]; today: string 
   const listed = ordered.filter((t) => byTrip.has(t.id));
   const nameOf = (id: number) => trips.find((t) => t.id === id)?.name ?? "";
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
       <div className="isolate h-[380px] overflow-hidden rounded-md border border-line sm:h-[440px]">
         <MapContainer center={points[0] ?? [data.stops[0].lat, data.stops[0].lng]} zoom={5} scrollWheelZoom={false} className="h-full w-full" style={{ background: "#0d1110" }}>
           <Tiles />

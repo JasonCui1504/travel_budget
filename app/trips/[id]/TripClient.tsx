@@ -1746,22 +1746,30 @@ export default function TripClient({
           </div>
           <ul className="flex flex-col">
             {expenses.map((x) => (
-              <li key={x.id} className="flex items-baseline gap-2 border-t border-line py-1.5 text-sm">
-                <span className="font-semibold text-prose" title="The month this expense counts toward">
-                  {shortMonth(x.month)}
-                </span>
-                <span className="text-prose">{x.person_name}</span>
-                <span className="text-xs text-faint">
-                  {x.category} · {x.kind}
-                </span>
-                <span className="truncate text-xs text-faint">
-                  {routeLabel(x) && <span className="mr-1 text-subtle">✈ {routeLabel(x)}</span>}
-                  {x.notes}
-                </span>
-                <span className="ml-auto shrink-0 text-[11px] text-faint" title="The day this expense was logged">
-                  {loggedDay(x.created_at) && `logged ${loggedDay(x.created_at)}`}
-                </span>
-                <Amount value={x.amount} format={usd} />
+              // On a phone: who and when over what it was, with the amount (and when it was logged) on the right.
+              // From sm up it all sits on one line.
+              <li key={x.id} className="flex items-start gap-3 border-t border-line py-2 text-sm sm:items-baseline sm:py-1.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
+                  <span className="flex shrink-0 items-baseline gap-2">
+                    <span className="font-semibold text-prose" title="The month this expense counts toward">
+                      {shortMonth(x.month)}
+                    </span>
+                    <span className="text-prose">{x.person_name}</span>
+                  </span>
+                  <span className="min-w-0 truncate text-xs text-faint">
+                    {x.category} · {x.kind}
+                    {routeLabel(x) && <span className="ml-1.5 text-subtle">✈ {routeLabel(x)}</span>}
+                    {x.notes && <> · {x.notes}</>}
+                  </span>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
+                  <Amount value={x.amount} format={usd} />
+                  {loggedDay(x.created_at) && (
+                    <span className="text-[11px] text-faint sm:order-first" title="The day this expense was logged">
+                      logged {loggedDay(x.created_at)}
+                    </span>
+                  )}
+                </div>
                 {editing && (
                   <button className={`${ghostCls} hover:text-red-400`} onClick={() => confirm(x.amount < 0 ? "Delete this credit?" : "Delete this expense?") && run(() => api(`expenses/${x.id}`, "DELETE"))}>
                     delete
