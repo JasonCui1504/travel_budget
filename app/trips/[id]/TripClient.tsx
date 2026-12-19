@@ -406,6 +406,12 @@ export default function TripClient({
   const [mode, setMode] = useState<"view" | "travel" | "edit">("view");
   const editing = mode === "edit";
   const travelling = mode === "travel";
+  // Phones open in Travel mode (once the page knows it's on one; the server renders View).
+  const [modeSet, setModeSet] = useState(false);
+  if (phone && !modeSet) {
+    setModeSet(true);
+    if (mode === "view") setMode("travel");
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -860,9 +866,9 @@ export default function TripClient({
           if (el) colRefs.current.set(d, el);
         }}
         className={`relative select-none ${editing ? "cursor-crosshair" : ""}`}
-        style={{ height: hours.length * row, WebkitTouchCallout: editing ? "none" : undefined }}
+        style={{ height: hours.length * row, WebkitTouchCallout: editing || travelling ? "none" : undefined }}
         // A long-press would otherwise open the phone's context menu.
-        onContextMenu={(ev) => editing && ev.preventDefault()}
+        onContextMenu={(ev) => (editing || travelling) && ev.preventDefault()}
         onDragOver={(ev) => {
           if (!ev.dataTransfer.types.includes("application/x-trip-idea")) return;
           ev.preventDefault();
@@ -972,7 +978,8 @@ export default function TripClient({
           const hasLinks = LINKS.some((l) => e[l.key]);
           const seg = e.seg;
           const lifted = !seg && move?.moved && move.id === e.id;
-          const done = isDone(e);
+          // Ticked-off events only look done in Travel mode; View and Edit show the plan as is.
+          const done = travelling && isDone(e);
           return (
             <div
               key={seg ? `${e.id}-${seg.flight.id}-${seg.part}` : e.id}
@@ -981,6 +988,22 @@ export default function TripClient({
               onPointerDown={(ev) => {
                 ev.stopPropagation();
                 skipClick.current = false;
+                // Travel: a tap ticks it off, so holding it opens its details instead.
+                if (travelling && ev.button === 0) {
+                  endHold();
+                  const orig = events.find((x) => x.id === e.id);
+                  hold.current = {
+                    x: ev.clientX,
+                    y: ev.clientY,
+                    timer: setTimeout(() => {
+                      hold.current = null;
+                      navigator.vibrate?.(15);
+                      skipClick.current = true;
+                      if (orig) setViewing(orig);
+                    }, HOLD_MS),
+                  };
+                  return;
+                }
                 // Flights set their event's times, so only plain events can be dragged.
                 if (!editing || seg || ev.button !== 0) return;
                 const orig = events.find((x) => x.id === e.id);
@@ -1009,8 +1032,8 @@ export default function TripClient({
                 width: `calc(${100 / lanes}% - 4px)`,
                 background: s.bg,
                 color: s.fg,
-                // Done: faded and grey, so what's left of the day stands out.
-                ...(done ? { opacity: 0.42, filter: "grayscale(1)" } : {}),
+                // Done: its own colour, a little faded and greyed, so what's left of the day stands out.
+                ...(done ? { opacity: 0.72, filter: "saturate(0.75)" } : {}),
               }}
             >
               {seg ? (
@@ -1710,12 +1733,12 @@ export default function TripClient({
                 ) : (
                   "Everything's done for today 🎉"
                 )}
-                <span className="text-faint"> · tap an event once it&apos;s done, again to undo</span>
+                <span className="text-faint"> · tap an event once it&apos;s done (again to undo), hold it for details</span>
               </span>
             </>
           ) : (
             <span className="text-xs text-subtle">
-              Travel mode: tap an event once it&apos;s done to grey it out (tap again to undo).
+              Travel mode: tap an event once it&apos;s done to grey it out (tap again to undo); hold it for its details.
               {!today_ && " Today isn't one of this trip's days."}
             </span>
           )}
@@ -2101,6 +2124,8 @@ export default function TripClient({
             )}
             {!viewing.notes && !viewing.location && !viewing.flights.length && !LINKS.some((l) => viewing[l.key]) && <p className="text-sm text-faint">No details yet.</p>}
             <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
+              {/* Ticking off belongs to Travel mode (opened there by holding an event). */}
+              {travelling ? (
               <button
                 className={`rounded border px-3 py-1.5 text-sm transition-colors ${
                   isDone(viewing) ? "border-line text-subtle hover:text-prose" : "border-[#17a06b]/60 text-[#5fcf98] hover:bg-[#17a06b]/10"
@@ -2109,6 +2134,9 @@ export default function TripClient({
               >
                 {isDone(viewing) ? "✓ Done · undo" : "✓ Mark done"}
               </button>
+              ) : (
+                <span />
+              )}
               <button className={ghostCls} onClick={() => openEditor(viewing)}>
                 edit this event
               </button>
