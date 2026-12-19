@@ -238,6 +238,8 @@ async function migrate(client: Client): Promise<void> {
   // A pin dropped on the map (or a picked suggestion's position): used instead of looking up the location text.
   if (!have.has("lat")) await client.execute("ALTER TABLE trip_events ADD COLUMN lat REAL");
   if (!have.has("lng")) await client.execute("ALTER TABLE trip_events ADD COLUMN lng REAL");
+  // Ticked off in the trip page's Travel mode (greyed out on the calendar).
+  if (!have.has("done")) await client.execute("ALTER TABLE trip_events ADD COLUMN done INTEGER NOT NULL DEFAULT 0");
   const expenseCols = await client.execute("PRAGMA table_info(expenses)");
   const haveExp = new Set(expenseCols.rows.map((r) => String(r.name)));
   if (!haveExp.has("flight_from")) await client.execute("ALTER TABLE expenses ADD COLUMN flight_from TEXT NOT NULL DEFAULT ''");
