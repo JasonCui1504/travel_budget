@@ -14,5 +14,7 @@ const { PUT, DELETE } = makeCrud("trip_events", [
   { name: "other_link", type: "string" },
   { name: "lat", type: "number", nullable: true },
   { name: "lng", type: "number", nullable: true },
+  // Only changed on its own (Travel mode's tap), so saving the event form leaves it alone.
+  { name: "done", type: "bool" },
 ]);
 export { PUT, DELETE };

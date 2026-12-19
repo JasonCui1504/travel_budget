@@ -34,6 +34,15 @@ body {
   color: var(--prose);
 }
 
+/* The page never scrolls or rubber-bands sideways (on phones especially): anything
+   wide (the trip calendar, the print preview) scrolls inside its own box instead.
+   "clip" rather than "hidden" so it doesn't make a scroll container (sticky keeps working). */
+html,
+body {
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
 .scrollbar-none {
   scrollbar-width: none;
   -ms-overflow-style: none;

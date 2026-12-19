@@ -70,6 +70,8 @@ export type TripEvent = {
   /** Where the event's pin is, when one was dropped or a suggestion picked; else the location text is looked up. */
   lat: number | null;
   lng: number | null;
+  /** Ticked off on the day (Travel mode): drawn greyed out. */
+  done: boolean;
   /** Transit events: each traveller's flight. */
   flights: Flight[];
 };
@@ -424,6 +426,7 @@ export async function getTrip(id: number): Promise<{
       other_link: str(r.other_link),
       lat: r.lat == null ? null : num(r.lat),
       lng: r.lng == null ? null : num(r.lng),
+      done: num(r.done) === 1,
       flights: flightsByEvent.get(num(r.id)) ?? [],
     })),
     days: days.rows.map((r) => ({
