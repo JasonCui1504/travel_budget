@@ -407,13 +407,13 @@ export default function TripClient({
 }) {
   const router = useRouter();
   const phone = usePhone();
-  // Computers get View and Edit. Phones get the travel view: the day's calendar with a circle on each
-  // event to tick it off, and buttons to move the rest of the day when it isn't going to plan
-  // ("Full calendar" in the ⋯ menu switches a phone to View and Edit).
-  const [mode, setMode] = useState<"view" | "edit">("view");
+  // Phones get Travel, View and Edit, opening on Travel: the day's calendar with a circle on each
+  // event to tick it off, and buttons to move the rest of the day when it isn't going to plan.
+  // Computers get View and Edit.
+  const [picked, setMode] = useState<"travel" | "view" | "edit" | null>(null);
+  const mode = picked === "travel" && !phone ? "view" : (picked ?? (phone ? "travel" : "view"));
   const editing = mode === "edit";
-  const [phoneFull, setPhoneFull] = useState(false);
-  const travelling = phone && !phoneFull && !editing;
+  const travelling = mode === "travel";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -1517,20 +1517,6 @@ export default function TripClient({
           <p className="px-3 pb-1 text-[11px] leading-snug text-faint">Keeps in sync with changes. Anyone with the link can see the itinerary.</p>
 
           <p className={head}>Trip</p>
-          {phone && (
-            <button
-              className={row}
-              onClick={() => {
-                setPhoneFull(!phoneFull);
-                setMode("view");
-                setDraft(null);
-                setViewing(null);
-                close();
-              }}
-            >
-              {phoneFull ? "Back to the travel view" : "Full calendar (view & edit)"}
-            </button>
-          )}
           <Link className={row} href={`/trips/${trip.id}/print`} onClick={close}>
             Print / save as PDF
           </Link>
@@ -1694,9 +1680,8 @@ export default function TripClient({
               +
             </button>
           </div>
-          {!travelling && (
-          <div className="flex rounded border border-line p-0.5">
-            {(["view", "edit"] as const).map((m) => (
+          <div className="flex rounded border border-line p-0.5" role="group" aria-label="Calendar mode">
+            {(phone ? (["travel", "view", "edit"] as const) : (["view", "edit"] as const)).map((m) => (
               <button
                 key={m}
                 onClick={() => {
@@ -1710,7 +1695,6 @@ export default function TripClient({
               </button>
             ))}
           </div>
-          )}
           <TripPhotos tripId={trip.id} places={atlas} />
           <button
             onClick={() => setEmailing(true)}
