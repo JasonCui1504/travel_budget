@@ -318,6 +318,11 @@ type Draft = {
 const mapsSearch = (place: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
 /** Google Maps at a pin (opens the app on phones). */
 const mapsAt = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+/** Directions from where you are to an event: its pin, else its own map link, else its location text. */
+const directionsTo = (e: TripEvent) =>
+  e.lat != null && e.lng != null
+    ? `https://www.google.com/maps/dir/?api=1&destination=${e.lat},${e.lng}`
+    : e.map_link || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(e.location)}`;
 
 const emptyDraft = (date: string, start: number, end: number): Draft => ({
   date,
@@ -402,16 +407,12 @@ export default function TripClient({
 }) {
   const router = useRouter();
   const phone = usePhone();
-  // Travel: like View, but tapping an event ticks it off (greyed out) to keep track of the day.
-  const [mode, setMode] = useState<"view" | "travel" | "edit">("view");
+  // Computers get View and Edit. Phones get the travel view: the day as cards to tick off as we go
+  // ("Full calendar" in the ⋯ menu switches a phone to View and Edit).
+  const [mode, setMode] = useState<"view" | "edit">("view");
   const editing = mode === "edit";
-  const travelling = mode === "travel";
-  // Phones open in Travel mode (once the page knows it's on one; the server renders View).
-  const [modeSet, setModeSet] = useState(false);
-  if (phone && !modeSet) {
-    setModeSet(true);
-    if (mode === "view") setMode("travel");
-  }
+  const [phoneFull, setPhoneFull] = useState(false);
+  const travelling = phone && !phoneFull && !editing;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -634,6 +635,12 @@ export default function TripClient({
   // Where "now" falls on the calendar (in the zone it's shown in), and in Travel mode how today is going.
   const now = useNow();
   const nowAt = now == null ? null : clockAt(now, viewTz || deviceTz);
+  // Open on today (in the zone shown) once the browser knows the time.
+  const [dayPicked, setDayPicked] = useState(false);
+  if (nowAt && !dayPicked) {
+    setDayPicked(true);
+    if (cols.includes(nowAt.date) && nowAt.date !== phoneDay) setPhoneDay(nowAt.date);
+  }
   const today_ = (() => {
     if (!travelling || !nowAt || !cols.includes(nowAt.date)) return null;
     const seen = new Set<number>();
@@ -866,9 +873,9 @@ export default function TripClient({
           if (el) colRefs.current.set(d, el);
         }}
         className={`relative select-none ${editing ? "cursor-crosshair" : ""}`}
-        style={{ height: hours.length * row, WebkitTouchCallout: editing || travelling ? "none" : undefined }}
+        style={{ height: hours.length * row, WebkitTouchCallout: editing ? "none" : undefined }}
         // A long-press would otherwise open the phone's context menu.
-        onContextMenu={(ev) => (editing || travelling) && ev.preventDefault()}
+        onContextMenu={(ev) => editing && ev.preventDefault()}
         onDragOver={(ev) => {
           if (!ev.dataTransfer.types.includes("application/x-trip-idea")) return;
           ev.preventDefault();
@@ -978,8 +985,6 @@ export default function TripClient({
           const hasLinks = LINKS.some((l) => e[l.key]);
           const seg = e.seg;
           const lifted = !seg && move?.moved && move.id === e.id;
-          // Ticked-off events only look done in Travel mode; View and Edit show the plan as is.
-          const done = travelling && isDone(e);
           return (
             <div
               key={seg ? `${e.id}-${seg.flight.id}-${seg.part}` : e.id}
@@ -988,22 +993,6 @@ export default function TripClient({
               onPointerDown={(ev) => {
                 ev.stopPropagation();
                 skipClick.current = false;
-                // Travel: a tap ticks it off, so holding it opens its details instead.
-                if (travelling && ev.button === 0) {
-                  endHold();
-                  const orig = events.find((x) => x.id === e.id);
-                  hold.current = {
-                    x: ev.clientX,
-                    y: ev.clientY,
-                    timer: setTimeout(() => {
-                      hold.current = null;
-                      navigator.vibrate?.(15);
-                      skipClick.current = true;
-                      if (orig) setViewing(orig);
-                    }, HOLD_MS),
-                  };
-                  return;
-                }
                 // Flights set their event's times, so only plain events can be dragged.
                 if (!editing || seg || ev.button !== 0) return;
                 const orig = events.find((x) => x.id === e.id);
@@ -1012,15 +1001,13 @@ export default function TripClient({
               // A flight block is a slice of its event: open the event itself.
               onClick={() => {
                 if (skipClick.current) skipClick.current = false;
-                else if (travelling) toggleDone(e.id);
                 else openEvent(e.id);
               }}
-              onKeyDown={(ev) => ev.key === "Enter" && (travelling ? toggleDone(e.id) : openEvent(e.id))}
-              aria-pressed={travelling ? done : undefined}
+              onKeyDown={(ev) => ev.key === "Enter" && openEvent(e.id)}
               title={
-                (seg
+                seg
                   ? `${personName(seg.flight.person_id)}: ${seg.flight.from_code} ${timeOf(seg.flight.depart)} → ${seg.flight.to_code} ${timeOf(seg.flight.arrive)}${dayShift(seg.flight)} (local times) · ${e.title}`
-                  : [e.title, e.location].filter(Boolean).join(" · ")) + (travelling ? (done ? " · done (tap to undo)" : " · tap when it's done") : "")
+                  : [e.title, e.location].filter(Boolean).join(" · ")
               }
               className={`absolute flex ${editing && !seg ? (lifted ? "z-20 cursor-grabbing opacity-90 ring-2 ring-accent" : "cursor-grab") : "cursor-pointer"} flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
                 phone && !editing ? "text-[13px]" : "text-xs"
@@ -1032,8 +1019,6 @@ export default function TripClient({
                 width: `calc(${100 / lanes}% - 4px)`,
                 background: s.bg,
                 color: s.fg,
-                // Done: its own colour, a little faded and greyed, so what's left of the day stands out.
-                ...(done ? { opacity: 0.72, filter: "saturate(0.75)" } : {}),
               }}
             >
               {seg ? (
@@ -1044,10 +1029,7 @@ export default function TripClient({
                     {timeLabel(start)}–{timeLabel(end)}
                     {hasLinks && " · 🔗"}
                   </span>
-                  <span className={done ? "line-through" : ""}>
-                    {done && "✓ "}
-                    {e.title}
-                  </span>
+                  <span>{e.title}</span>
                   {(e.location || e.lat != null) && (
                     <span className="truncate text-[11px] opacity-80">📍 {e.location || "Pinned spot"}</span>
                   )}
@@ -1056,10 +1038,7 @@ export default function TripClient({
                 // One-hour blocks: time and title share a line so the title isn't cut off.
                 <span className="truncate">
                   <span className="opacity-70">{timeLabel(start)}{hasLinks && " 🔗"} · </span>
-                  <span className={done ? "line-through" : ""}>
-                    {done && "✓ "}
-                    {e.title}
-                  </span>
+                  {e.title}
                 </span>
               )}
               {editing && !seg && (
@@ -1090,6 +1069,99 @@ export default function TripClient({
           </div>
         )}
       </div>
+    );
+  }
+
+  /**
+   * The phone's travel view of a day: its events as cards in time order. The circle ticks one off
+   * (tap again to undo), the card opens its details, and Directions / Reservation are one tap away.
+   * Today shows what's up next and a "now" line between the cards.
+   */
+  function agenda(d: string) {
+    // One card per event, even when it's drawn in pieces (each flight, or split at midnight).
+    const byId = new Map<number, Block>();
+    for (const b of inTrip) {
+      if (b.date !== d) continue;
+      const had = byId.get(b.id);
+      byId.set(b.id, had ? { ...had, start_hour: Math.min(had.start_hour, b.start_hour), end_hour: Math.max(had.end_hour, b.end_hour) } : b);
+    }
+    const list = [...byId.values()].sort((a, b) => a.start_hour - b.start_hour || a.end_hour - b.end_hour);
+    if (!list.length) return <p className="rounded-xl border border-dashed border-line p-4 text-center text-sm text-faint">Nothing planned for this day.</p>;
+    const isToday = !!nowAt && nowAt.date === d;
+    const nextId = isToday ? list.find((e) => !isDone(e))?.id : undefined;
+    // The "now" line goes before the first event that hasn't started yet.
+    const nowIdx = isToday ? (list.findIndex((e) => e.start_hour > nowAt.hour) + list.length + 1) % (list.length + 1) : -1;
+    const chip = "inline-flex items-center gap-1.5 rounded-full border border-line bg-lift px-3 py-1.5 text-sm text-prose active:bg-line";
+    const nowLine = nowAt && (
+      <li key="now" className="flex items-center gap-2 text-xs font-medium text-[#ef5350]" aria-label="Now">
+        <span className="h-2 w-2 rounded-full bg-[#ef5350]" />
+        Now · {timeLabel(nowAt.hour)}
+        <span className="h-0.5 flex-1 bg-[#ef5350]/70" />
+      </li>
+    );
+    return (
+      <ol className="flex flex-col gap-2.5">
+        {list.flatMap((e, i) => {
+          const done = isDone(e);
+          const up = e.id === nextId;
+          const place = !!e.location || e.lat != null;
+          const card = (
+            <li
+              key={e.id}
+              className={`flex gap-3 rounded-xl border p-3 transition-opacity ${up ? "border-[#17a06b]/70 bg-[#17a06b]/10" : "border-line bg-surface"} ${done ? "opacity-60" : ""}`}
+            >
+              <button
+                onClick={() => toggleDone(e.id)}
+                aria-pressed={done}
+                aria-label={done ? `Done: ${e.title} (tap to undo)` : `Mark done: ${e.title}`}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 text-lg leading-none transition-colors ${
+                  done ? "border-[#17a06b] bg-[#17a06b] text-[#0a0e0d]" : "border-[#4a5e53] text-transparent active:bg-lift"
+                }`}
+              >
+                ✓
+              </button>
+              <div className="min-w-0 flex-1">
+                <button className="block w-full text-left" onClick={() => setViewing(events.find((x) => x.id === e.id) ?? e)}>
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint">
+                    {e.status !== "none" && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: STATUS[e.status].bg }} />}
+                    <span className="tabular-nums">
+                      {timeLabel(e.start_hour)} – {timeLabel(e.end_hour)}
+                    </span>
+                    {up && <span className="rounded bg-[#17a06b] px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-[#0a0e0d]">Up next</span>}
+                    {e.status === "not_booked" && <span className="text-[#e0a63a]">Not booked</span>}
+                  </span>
+                  <span className={`mt-0.5 block text-base leading-snug text-prose [overflow-wrap:anywhere] ${done ? "line-through decoration-faint" : ""}`}>
+                    {e.flights.length > 0 && "✈ "}
+                    {e.title}
+                  </span>
+                  {place && <span className="mt-0.5 block truncate text-sm text-subtle">📍 {e.location || "Pinned spot"}</span>}
+                </button>
+                {!done && (place || e.reservation_link || e.other_link) && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {place && (
+                      <a className={chip} href={directionsTo(e)} target="_blank" rel="noopener noreferrer">
+                        🧭 Directions
+                      </a>
+                    )}
+                    {e.reservation_link && (
+                      <a className={chip} href={e.reservation_link} target="_blank" rel="noopener noreferrer">
+                        🎟 Reservation
+                      </a>
+                    )}
+                    {e.other_link && (
+                      <a className={chip} href={e.other_link} target="_blank" rel="noopener noreferrer">
+                        🔗 Link
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+          return i === nowIdx ? [nowLine, card] : [card];
+        })}
+        {nowIdx === list.length && nowLine}
+      </ol>
     );
   }
 
@@ -1483,6 +1555,20 @@ export default function TripClient({
           <p className="px-3 pb-1 text-[11px] leading-snug text-faint">Keeps in sync with changes. Anyone with the link can see the itinerary.</p>
 
           <p className={head}>Trip</p>
+          {phone && (
+            <button
+              className={row}
+              onClick={() => {
+                setPhoneFull(!phoneFull);
+                setMode("view");
+                setDraft(null);
+                setViewing(null);
+                close();
+              }}
+            >
+              {phoneFull ? "Back to the travel view" : "Full calendar (view & edit)"}
+            </button>
+          )}
           <Link className={row} href={`/trips/${trip.id}/print`} onClick={close}>
             Print / save as PDF
           </Link>
@@ -1619,6 +1705,7 @@ export default function TripClient({
               ))}
             </div>
           )}
+          {!travelling && (
           <div className="flex items-center rounded border border-line text-sm leading-none text-subtle" role="group" aria-label="Calendar zoom">
             <button
               onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])}
@@ -1646,24 +1733,24 @@ export default function TripClient({
               +
             </button>
           </div>
+          )}
+          {!travelling && (
           <div className="flex rounded border border-line p-0.5">
-            {(["view", "travel", "edit"] as const).map((m) => (
+            {(["view", "edit"] as const).map((m) => (
               <button
                 key={m}
                 onClick={() => {
                   setMode(m);
                   setDraft(null);
                   setViewing(null);
-                  // On the road: open on today.
-                  if (m === "travel" && nowAt && cols.includes(nowAt.date)) setPhoneDay(nowAt.date);
                 }}
-                title={m === "travel" ? "Tap events as you finish them to keep track of the day" : undefined}
                 className={`rounded px-2 py-1 text-[13px] capitalize transition-colors sm:px-3 sm:text-sm ${mode === m ? "bg-lift text-prose" : "text-faint hover:text-subtle"}`}
               >
                 {m}
               </button>
             ))}
           </div>
+          )}
           <TripPhotos tripId={trip.id} places={atlas} />
           <button
             onClick={() => setEmailing(true)}
@@ -1692,7 +1779,7 @@ export default function TripClient({
       {/* Legend */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-faint">
         {(Object.keys(STATUS) as EventStatus[])
-          .filter((k) => k !== "none")
+          .filter((k) => k !== "none" && !travelling)
           .map((k) => (
             <span key={k} className="flex items-center gap-1.5">
               <span className="h-3 w-3 rounded-sm" style={{ background: STATUS[k].bg }} />
@@ -1709,39 +1796,33 @@ export default function TripClient({
         )}
       </div>
 
-      {travelling && (
-        <div className="flex flex-col gap-1 rounded-lg border border-[#17a06b]/40 bg-[#17a06b]/10 px-3 py-2 text-sm" role="status">
-          {today_ && today_.list.length > 0 ? (
-            <>
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <span className="font-medium text-prose">
-                  {today_.done} of {today_.list.length} done today
-                </span>
-                {today_.pace > 0 ? (
-                  <span className="text-[#e0a63a]">⏱ running {lengthLabel(today_.pace)} behind</span>
-                ) : today_.pace < 0 ? (
-                  <span className="text-[#5fcf98]">⚡ {lengthLabel(-today_.pace)} ahead of plan</span>
-                ) : (
-                  today_.next && <span className="text-subtle">on schedule</span>
-                )}
-              </div>
-              <span className="text-xs text-subtle">
-                {today_.next ? (
-                  <>
-                    Up next: <span className="text-prose">{today_.next.title}</span> at {timeLabel(today_.next.start_hour)}
-                  </>
-                ) : (
-                  "Everything's done for today 🎉"
-                )}
-                <span className="text-faint"> · tap an event once it&apos;s done (again to undo), hold it for details</span>
-              </span>
-            </>
-          ) : (
-            <span className="text-xs text-subtle">
-              Travel mode: tap an event once it&apos;s done to grey it out (tap again to undo); hold it for its details.
-              {!today_ && " Today isn't one of this trip's days."}
+      {/* Travel view: how today is going. */}
+      {travelling && today_ && today_.list.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-[#17a06b]/40 bg-[#17a06b]/10 p-3" role="status">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <span className="text-sm font-medium text-prose">
+              {today_.done} of {today_.list.length} done today
             </span>
-          )}
+            {today_.pace > 0 ? (
+              <span className="text-sm text-[#e0a63a]">⏱ {lengthLabel(today_.pace)} behind</span>
+            ) : today_.pace < 0 ? (
+              <span className="text-sm text-[#5fcf98]">⚡ {lengthLabel(-today_.pace)} ahead</span>
+            ) : (
+              today_.next && <span className="text-sm text-subtle">on schedule</span>
+            )}
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-black/30">
+            <div className="h-full rounded-full bg-[#17a06b] transition-[width]" style={{ width: `${(today_.done / today_.list.length) * 100}%` }} />
+          </div>
+          <span className="text-xs text-subtle">
+            {today_.next ? (
+              <>
+                Up next: <span className="text-prose">{today_.next.title}</span> at {timeLabel(today_.next.start_hour)}
+              </>
+            ) : (
+              "Everything's done for today 🎉"
+            )}
+          </span>
         </div>
       )}
 
@@ -1786,10 +1867,14 @@ export default function TripClient({
           {dates.includes(phoneDay) && dayHasDetails(phoneDay) && (
             <div className="rounded-lg border border-line bg-surface p-3">{dayDetails(phoneDay, true)}</div>
           )}
-          <div className="grid rounded-lg border border-line bg-surface py-1 pr-2" style={{ gridTemplateColumns: "52px minmax(0, 1fr)" }}>
-            {hourGutter}
-            {dayColumn(phoneDay)}
-          </div>
+          {travelling ? (
+            agenda(phoneDay)
+          ) : (
+            <div className="grid rounded-lg border border-line bg-surface py-1 pr-2" style={{ gridTemplateColumns: "52px minmax(0, 1fr)" }}>
+              {hourGutter}
+              {dayColumn(phoneDay)}
+            </div>
+          )}
         </div>
       ) : (
         /* Desktop (and editing on any screen): the shown days side by side */
@@ -2124,7 +2209,7 @@ export default function TripClient({
             )}
             {!viewing.notes && !viewing.location && !viewing.flights.length && !LINKS.some((l) => viewing[l.key]) && <p className="text-sm text-faint">No details yet.</p>}
             <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
-              {/* Ticking off belongs to Travel mode (opened there by holding an event). */}
+              {/* Ticking off belongs to the phone's travel view. */}
               {travelling ? (
               <button
                 className={`rounded border px-3 py-1.5 text-sm transition-colors ${
