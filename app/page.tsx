@@ -9,19 +9,14 @@ import {
 } from "@/lib/queries";
 import BudgetClient from "./BudgetClient";
 import Header from "./Header";
-import { requireTravelSession } from "./session";
+import { requireTravelUser } from "./session";
 
 export default async function TravelBudgetPage() {
-  const { user, admin } = await requireTravelSession();
-  const [summary, expenses, trips, todos] = await Promise.all([
-    getBudgetSummary(admin),
-    listExpenses(admin),
-    listTrips(admin),
-    listTodos(admin),
-  ]);
+  const user = await requireTravelUser();
+  const [summary, expenses, trips, todos] = await Promise.all([getBudgetSummary(), listExpenses(), listTrips(), listTodos()]);
   return (
     <>
-      <Header user={user} admin={admin} />
+      <Header user={user} />
       <BudgetClient
         user={user}
         summary={summary}
