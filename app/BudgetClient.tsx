@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import type { BudgetSummary, Expense, Todo } from "@/lib/queries";
 import { isFlight } from "@/lib/flight";
 import { api, btnCls, ghostCls, inputCls, usd } from "./api";
+import { CategorySelect } from "./CategorySelect";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "./FlightFields";
 import Todos from "./Todos";
 import { loggedDay } from "./trips/plan";
@@ -315,8 +316,6 @@ export default function BudgetClient({
   const me = people.find((p) => p.slug === user) ?? people[0];
   const thisMonth = new Date().toISOString().slice(0, 7);
   const defaultMonth = summary.months.includes(thisMonth) ? thisMonth : summary.months[0];
-  // Suggestions for the free-typed category: the defaults plus anything already used.
-  const categoryOptions = [...new Set([...categories, ...expenses.map((e) => e.category).filter(Boolean)])];
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -411,12 +410,6 @@ export default function BudgetClient({
 
   return (
     <div className="flex flex-col gap-6">
-      <datalist id="expense-categories">
-        {categoryOptions.map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
-
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-xl font-medium text-prose">
           Budget · {monthName(summary.cycle.start_month, true)} – {monthName(summary.cycle.end_month, true)}
@@ -581,13 +574,12 @@ export default function BudgetClient({
               </option>
             ))}
           </select>
-          <input
-            list="expense-categories"
-            placeholder="Type (e.g. Flights)"
+          <CategorySelect
+            categories={categories}
+            placeholder="Type…"
             value={form.category}
-            onChange={(e) => setForm({ ...form, category: e.target.value })}
+            onChange={(category) => setForm({ ...form, category })}
             className={`${inputCls} w-40`}
-            aria-label="Expense type"
           />
           <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as "travel" | "visiting" })} className={inputCls} aria-label="Travel or visiting">
             <option value="visiting">Visiting</option>
@@ -671,7 +663,13 @@ export default function BudgetClient({
                             </option>
                           ))}
                         </select>
-                        <input list="expense-categories" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} className={`${inputCls} w-40`} />
+                        <CategorySelect
+                          categories={categories}
+                          placeholder="Other"
+                          value={String(draft.category)}
+                          onChange={(category) => setDraft({ ...draft, category })}
+                          className={`${inputCls} w-40`}
+                        />
                         <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} className={inputCls}>
                           <option value="visiting">Visiting</option>
                           <option value="travel">Travel</option>

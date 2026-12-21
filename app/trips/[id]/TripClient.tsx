@@ -9,6 +9,7 @@ import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import type { DayWeather } from "@/lib/weather";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
+import { CategorySelect } from "../../CategorySelect";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "../../FlightFields";
 import { Linkified } from "./Linkified";
 import LocationInput from "./LocationInput";
@@ -1478,12 +1479,13 @@ export default function TripClient({
                 ))}
               </select>
               <input type="month" value={xForm.month} onChange={(e) => setXForm({ ...xForm, month: e.target.value })} className={inputCls} />
-              <input list="trip-expense-categories" placeholder="Type (e.g. Hotels)" value={xForm.category} onChange={(e) => setXForm({ ...xForm, category: e.target.value })} className={`${inputCls} w-36`} />
-              <datalist id="trip-expense-categories">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+              <CategorySelect
+                categories={categories}
+                placeholder="Type…"
+                value={xForm.category}
+                onChange={(category) => setXForm({ ...xForm, category })}
+                className={`${inputCls} w-36`}
+              />
               <select value={xForm.kind} onChange={(e) => setXForm({ ...xForm, kind: e.target.value })} className={inputCls}>
                 <option value="travel">Travel</option>
                 <option value="visiting">Visiting</option>

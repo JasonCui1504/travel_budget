@@ -121,7 +121,20 @@ function visible(col: string, showHidden: boolean): string {
   return showHidden ? "1" : `(${col} IS NULL OR ${col} NOT IN (SELECT id FROM trips WHERE hidden = 1))`;
 }
 
-export const CATEGORIES = ["Flights", "Hotels", "Dates", "Car", "Other Transportation", "Other"];
+/**
+ * The expense types, for expenses and trip estimates alike. Seven so each gets
+ * its own chart colour. "Flights" must keep "flight" in its name: that's what
+ * gives an expense its route fields (lib/flight.ts).
+ */
+export const CATEGORIES = [
+  "Flights", // airfare, bag fees, seats
+  "Lodging", // hotels, Airbnb, resort fees
+  "Getting around", // rental car, gas, parking, tolls, rideshare, trains, transit
+  "Food & drink", // everyday meals, groceries, coffee
+  "Dates & activities", // special dinners, shows, tickets, attractions
+  "Gifts & shopping", // presents, souvenirs, things bought there
+  "Other",
+];
 
 /** Every month from start to end inclusive, as YYYY-MM. */
 export function monthsBetween(start: string, end: string): string[] {
