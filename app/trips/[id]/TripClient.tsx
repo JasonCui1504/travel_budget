@@ -409,7 +409,7 @@ export default function TripClient({
   const router = useRouter();
   const phone = usePhone();
   // Phones get Travel, View and Edit, opening on Travel: the day's calendar with a circle on each
-  // event to tick it off, and buttons to move the rest of the day when it isn't going to plan.
+  // event to tick it off; hold an event and drag it to a new time when the day isn't going to plan.
   // Computers get View and Edit.
   const [picked, setMode] = useState<"travel" | "view" | "edit" | null>(null);
   const mode = picked === "travel" && !phone ? "view" : (picked ?? (phone ? "travel" : "view"));
@@ -444,7 +444,7 @@ export default function TripClient({
   const [resize, setResize] = useState<{ id: number; edge: "start" | "end"; start: number; end: number } | null>(null);
   const [zoom, setZoom] = useZoom();
   const [daySpan, setDaySpan] = useDaySpan();
-  // Drag an event's body to move it within its day or onto another day (Edit only).
+  // Drag an event's body to move it within its day or onto another day (Edit and Travel).
   // `grab` is where on the event it was picked up, in hours from its start.
   const [move, setMove] = useState<{ id: number; date: string; start: number; dur: number; grab: number; moved: boolean } | null>(null);
   const moveRef = useRef<typeof move>(null);
@@ -662,37 +662,20 @@ export default function TripClient({
         : doneUntil - nowAt.hour > margin
           ? nowAt.hour - doneUntil
           : 0;
-    // What "running late / early" moves: today's events not done yet, from the next one on.
-    // Booked things (a dinner reservation, a tour) and transit stay put, as do events with flights.
-    const fixed = (b: Block) => b.status === "booked" || b.status === "transit" || b.flights.length > 0;
-    const left = next ? list.filter((b) => !isDone(b) && b.start_hour >= next.start_hour) : [];
-    const rest = left
-      .filter((b) => !fixed(b))
-          .map((b) => events.find((e) => e.id === b.id))
-      .filter((e): e is TripEvent => !!e);
-    return { list, done: done.length, next, pace, rest, kept: left.length - rest.length };
+    return { list, done: done.length, next, pace };
   })();
 
-  // Move the rest of today by some hours (to the nearest 5 minutes), keeping the moves to undo.
-  type Move = { id: number; start_hour: number; end_hour: number };
-  const [shifted, setShifted] = useState<{ label: string; undo: Move[] } | null>(null);
-  const to5 = (h: number) => Math.round(h * 12) / 12;
-  async function shiftRest(hours: number) {
-    const rest = today_?.rest ?? [];
-    if (!rest.length || !hours) return;
-    const moves = rest.map((e) => {
-      const start = Math.min(24 - STEP, Math.max(0, to5(e.start_hour + hours)));
-      return { id: e.id, start_hour: start, end_hour: Math.min(24, Math.max(start + STEP, to5(e.end_hour + hours))) };
-    });
-    const undo = rest.map((e) => ({ id: e.id, start_hour: e.start_hour, end_hour: e.end_hour }));
-    const n = `${rest.length} event${rest.length === 1 ? "" : "s"}`;
-    const ok = await run(() => api(`trips/${trip.id}/reschedule`, "POST", { moves }));
-    if (ok) setShifted({ label: `Moved ${n} ${lengthLabel(Math.abs(hours))} ${hours > 0 ? "later" : "earlier"}`, undo });
-  }
-  async function undoShift() {
-    if (!shifted) return;
-    const ok = await run(() => api(`trips/${trip.id}/reschedule`, "POST", { moves: shifted.undo }));
-    if (ok) setShifted(null);
+  // Travel view: events dragged to a new time, latest last, each with where it was so Undo can
+  // put it back (again and again, back to how the day was planned).
+  type Moved = { id: number; title: string; date: string; start_hour: number; end_hour: number };
+  const [moved, setMoved] = useState<Moved[]>([]);
+  async function undoMove() {
+    const last = moved[moved.length - 1];
+    const e = last && events.find((x) => x.id === last.id);
+    if (!e) return setMoved(moved.slice(0, -1));
+    const { date, start_hour, end_hour } = last;
+    const ok = await run(() => api(`events/${e.id}`, "PUT", { ...e, trip_id: trip.id, date, start_hour, end_hour }));
+    if (ok) setMoved((m) => m.slice(0, -1));
   }
 
   const putTrip = (patch: Record<string, unknown>) =>
@@ -838,7 +821,10 @@ export default function TripClient({
       if (save && (cur.date !== e.date || cur.start !== e.start_hour))
         run(() =>
           api(`events/${e.id}`, "PUT", { ...e, trip_id: trip.id, date: cur.date, start_hour: cur.start, end_hour: cur.start + cur.dur })
-        );
+        ).then((ok) => {
+          if (ok && travelling)
+            setMoved((m) => [...m, { id: e.id, title: e.title, date: e.date, start_hour: e.start_hour, end_hour: e.end_hour }]);
+        });
     };
     const up = finish(true);
     const cancel = finish(false);
@@ -905,9 +891,9 @@ export default function TripClient({
           if (el) colRefs.current.set(d, el);
         }}
         className={`relative select-none ${editing ? "cursor-crosshair" : ""}`}
-        style={{ height: hours.length * row, WebkitTouchCallout: editing ? "none" : undefined }}
+        style={{ height: hours.length * row, WebkitTouchCallout: editing || travelling ? "none" : undefined }}
         // A long-press would otherwise open the phone's context menu.
-        onContextMenu={(ev) => editing && ev.preventDefault()}
+        onContextMenu={(ev) => (editing || travelling) && ev.preventDefault()}
         onDragOver={(ev) => {
           if (!ev.dataTransfer.types.includes("application/x-trip-idea")) return;
           ev.preventDefault();
@@ -1028,7 +1014,7 @@ export default function TripClient({
                 ev.stopPropagation();
                 skipClick.current = false;
                 // Flights set their event's times, so only plain events can be dragged.
-                if (!editing || seg || ev.button !== 0) return;
+                if (!(editing || travelling) || seg || ev.button !== 0) return;
                 const orig = events.find((x) => x.id === e.id);
                 if (orig) pressThen(ev, ev.currentTarget, () => startMove(ev, orig, d));
               }}
@@ -1043,7 +1029,7 @@ export default function TripClient({
                   ? `${personName(seg.flight.person_id)}: ${seg.flight.from_code} ${timeOf(seg.flight.depart)} → ${seg.flight.to_code} ${timeOf(seg.flight.arrive)}${dayShift(seg.flight)} (local times) · ${e.title}`
                   : [e.title, e.location].filter(Boolean).join(" · ")
               }
-              className={`absolute flex ${editing && !seg ? (lifted ? "z-20 cursor-grabbing opacity-90 ring-2 ring-accent" : "cursor-grab") : "cursor-pointer"} flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
+              className={`absolute flex ${(editing || travelling) && !seg ? (lifted ? "z-20 cursor-grabbing opacity-90 ring-2 ring-accent" : editing ? "cursor-grab" : "cursor-pointer") : "cursor-pointer"} flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left leading-snug shadow-sm transition-[filter] [overflow-wrap:anywhere] hover:brightness-95 ${
                 phone && !editing ? "text-[13px]" : "text-xs"
               } ${travelling ? "pr-9" : ""} ${done ? "line-through" : ""}`}
               style={{
@@ -1767,55 +1753,30 @@ export default function TripClient({
             ) : (
               "Everything's done for today 🎉"
             )}
-            <span className="text-faint"> · tap ○ when it&apos;s done</span>
+            <span className="text-faint"> · tap ○ when it&apos;s done · hold an event to drag it</span>
           </span>
-          {today_.rest.length > 0 && (
-            <div className="flex flex-col gap-1.5 border-t border-[#17a06b]/25 pt-2">
-              <span className="text-xs text-faint">
-                Not going to plan? Move the {today_.rest.length === 1 ? "event" : `${today_.rest.length} events`} left today
-                {today_.kept > 0 && " (booked ones stay put)"}:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {(() => {
-                  // Start the next event now: everything left moves by the gap (unless the next one is booked).
-                  const gap = to5(nowAt!.hour) - today_.rest[0].start_hour;
-                  return (
-                    today_.rest[0].id === today_.next?.id &&
-                    Math.abs(gap) >= 5 / 60 && (
-                      <button
-                        disabled={busy}
-                        onClick={() => shiftRest(gap)}
-                        className="rounded-full bg-[#17a06b] px-3 py-1.5 text-sm font-medium text-[#0a0e0d] disabled:opacity-50"
-                      >
-                        ▶ Start next now ({gap > 0 ? "+" : "−"}
-                        {lengthLabel(Math.abs(gap))})
-                      </button>
-                    )
-                  );
-                })()}
-                {[-0.25, 0.25, 0.5, 1].map((h) => (
-                  <button
-                    key={h}
-                    disabled={busy}
-                    onClick={() => shiftRest(h)}
-                    className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-prose tabular-nums active:bg-lift disabled:opacity-50"
-                    aria-label={`Move ${lengthLabel(Math.abs(h))} ${h > 0 ? "later" : "earlier"}`}
-                  >
-                    {h > 0 ? "+" : "−"}
-                    {lengthLabel(Math.abs(h))}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {shifted && (
-            <span className="text-xs text-subtle">
-              {shifted.label} ·{" "}
-              <button disabled={busy} onClick={undoShift} className="text-prose underline underline-offset-2 disabled:opacity-50">
-                Undo
-              </button>
-            </span>
-          )}
+        </div>
+      )}
+      {travelling && moved.length > 0 && (
+        // Pinned to the bottom of the screen, so it's in reach right after a drag.
+        <div
+          className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-line bg-surface py-2 pr-1.5 pl-3.5 text-sm text-subtle shadow-lg shadow-black/40"
+          role="status"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            Moved <span className="text-prose">{moved[moved.length - 1].title}</span>
+            {moved.length > 1 && ` (+${moved.length - 1} more)`}
+          </span>
+          <button
+            disabled={busy}
+            onClick={undoMove}
+            className="shrink-0 rounded-full bg-[#17a06b] px-3.5 py-1.5 font-medium text-[#0a0e0d] disabled:opacity-50"
+          >
+            Undo
+          </button>
+          <button aria-label="Dismiss" onClick={() => setMoved([])} className="shrink-0 px-1.5 py-1.5 text-faint">
+            ✕
+          </button>
         </div>
       )}
 
