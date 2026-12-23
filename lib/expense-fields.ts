@@ -5,7 +5,8 @@ export const EXPENSE_FIELDS = [
   { name: "person_id", type: "number", required: true },
   { name: "month", type: "month", required: true },
   { name: "category", type: "string" },
-  { name: "kind", type: "enum", values: ["travel", "visiting"], required: true },
+  // Retired travel/visiting split: no longer shown or asked for, but the column is NOT NULL, so new rows get a default.
+  { name: "kind", type: "enum", values: ["travel", "visiting"], default: "travel" },
   { name: "amount", type: "number", required: true },
   { name: "notes", type: "string" },
   { name: "trip_id", type: "number", nullable: true },

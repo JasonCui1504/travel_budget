@@ -16,8 +16,7 @@ type TripRef = { id: number; name: string; start_date: string };
 
 const OK = "#17a06b";
 const BAD = "#e66767";
-const TRAVEL = "#3987e5";
-const VISITING = "#e87ba4";
+const POOL = "#3987e5";
 const TRACK = "#243028";
 
 function monthName(m: string, long = false) {
@@ -26,71 +25,6 @@ function monthName(m: string, long = false) {
     month: long ? "long" : "short",
     ...(long ? { year: "numeric" } : {}),
   });
-}
-
-/** Travel vs visiting as a small donut, with the split beside it. */
-function KindDonut({ travel, visiting }: { travel: number; visiting: number }) {
-  const total = travel + visiting;
-  const r = 52;
-  const C = 2 * Math.PI * r;
-  const tShare = total > 0 ? travel / total : 0;
-  const gap = total > 0 && travel > 0 && visiting > 0 ? 3 : 0;
-  return (
-    // The ring fills whatever height its card gets (the card stretches to match Cost per trip).
-    <div className="flex h-full flex-col gap-4">
-      <div className="relative min-h-36 flex-1">
-      <svg viewBox="0 0 140 140" className="absolute inset-0 h-full w-full" role="img" aria-label={`Travel ${usd(travel, 0)}, visiting ${usd(visiting, 0)}`}>
-        <circle cx="70" cy="70" r={r} fill="none" stroke={TRACK} strokeWidth="18" />
-        {total > 0 && (
-          <>
-            <circle
-              cx="70"
-              cy="70"
-              r={r}
-              fill="none"
-              stroke={TRAVEL}
-              strokeWidth="18"
-              strokeDasharray={`${Math.max(0, tShare * C - gap)} ${C}`}
-              transform="rotate(-90 70 70)"
-            />
-            <circle
-              cx="70"
-              cy="70"
-              r={r}
-              fill="none"
-              stroke={VISITING}
-              strokeWidth="18"
-              strokeDasharray={`${Math.max(0, (1 - tShare) * C - gap)} ${C}`}
-              transform={`rotate(${-90 + tShare * 360} 70 70)`}
-            />
-          </>
-        )}
-        <text x="70" y="66" textAnchor="middle" fontSize="11" fill="#8aa498">
-          Spent
-        </text>
-        <text x="70" y="84" textAnchor="middle" fontSize="15" fill="#deeade">
-          {usd(total, 0)}
-        </text>
-      </svg>
-      </div>
-      <ul className="flex flex-wrap justify-center gap-x-8 gap-y-3 text-sm">
-        {[
-          { label: "Travel", note: "trips together", value: travel, color: TRAVEL },
-          { label: "Visiting", note: "seeing each other", value: visiting, color: VISITING },
-        ].map((k) => (
-          <li key={k.label} className="flex flex-col">
-            <span className="flex items-center gap-2 text-subtle">
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ background: k.color }} />
-              {k.label}
-              <span className="text-xs text-faint">{total > 0 ? `${((k.value / total) * 100).toFixed(0)}%` : ""}</span>
-            </span>
-            <span className="pl-[18px] tabular-nums text-prose">{usd(k.value)}</span>
-            <span className="pl-[18px] text-xs text-faint">{k.note}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
 }
 
 // Expense-type colours, assigned in order of total spend; types past the palette share OTHER.
@@ -270,6 +204,94 @@ function TripBars({ rows, colors }: { rows: BudgetSummary["byTrip"]; colors: Map
   );
 }
 
+/** Spending by expense type as a donut. The bars beside it are its legend; hover or tap a slice to read it in the middle. */
+function CategoryDonut({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
+  const [active, setActive] = useState<string | null>(null);
+  // Types past the palette all wear the same grey, so they share one slice. Net refunds have no slice.
+  const named = rows.slice(0, CATEGORY_COLORS.length);
+  const rest = rows.slice(CATEGORY_COLORS.length);
+  const parts = [
+    ...named.map((r) => ({ key: r.category, label: r.category, value: r.total, color: colors.get(r.category) ?? OTHER })),
+    { key: "\0rest", label: `${rest.length} smaller ${rest.length === 1 ? "type" : "types"}`, value: rest.reduce((t, r) => t + Math.max(0, r.total), 0), color: OTHER },
+  ].filter((x) => x.value > 0);
+  const whole = parts.reduce((t, x) => t + x.value, 0);
+  if (whole <= 0) return null;
+  const r = 54;
+  const C = 2 * Math.PI * r;
+  const gap = parts.length > 1 ? 2 : 0;
+  const slices = parts.map((x, i) => ({
+    ...x,
+    len: (x.value / whole) * C,
+    from: (parts.slice(0, i).reduce((t, y) => t + y.value, 0) / whole) * 360 - 90,
+  }));
+  const sel = slices.find((x) => x.key === active);
+  const label = sel?.label ?? "Spent";
+  return (
+    <svg
+      viewBox="0 0 140 140"
+      className="mx-auto w-48 shrink-0"
+      role="img"
+      aria-label={`Spending by expense type: ${slices.map((x) => `${x.label} ${usd(x.value, 0)}`).join(", ")}`}
+      onMouseLeave={() => setActive(null)}
+    >
+      {slices.map((x) => (
+        <circle
+          key={x.key}
+          cx="70"
+          cy="70"
+          r={r}
+          fill="none"
+          stroke={x.color}
+          strokeWidth="18"
+          strokeDasharray={`${Math.max(0.75, x.len - gap)} ${C}`}
+          transform={`rotate(${x.from} 70 70)`}
+          pointerEvents="stroke"
+          className="transition-opacity"
+          opacity={!sel || sel.key === x.key ? 1 : 0.35}
+          onMouseEnter={() => setActive(x.key)}
+          onClick={() => setActive(x.key)}
+        />
+      ))}
+      <g textAnchor="middle" pointerEvents="none">
+        <text x="70" y="60" fontSize="9" fill="#8aa498">
+          {label.length > 16 ? `${label.slice(0, 15)}…` : label}
+        </text>
+        <text x="70" y="77" fontSize="15" fill="#deeade">
+          {usd(sel ? sel.value : total, 0)}
+        </text>
+        {sel && (
+          <text x="70" y="90" fontSize="9" fill="#8aa498">
+            {((sel.value / whole) * 100).toFixed(0)}%
+          </text>
+        )}
+      </g>
+    </svg>
+  );
+}
+
+/** How much of one person's unlocked budget is spent. Past 100% the bar is full and red; the label keeps counting. */
+function BudgetMeter({ name, spent, unlocked }: { name: string; spent: number; unlocked: number }) {
+  const share = unlocked > 0 ? Math.max(0, spent / unlocked) : spent > 0 ? 1 : 0;
+  const text = unlocked > 0 ? `${(share * 100).toFixed(0)}% of unlocked budget spent` : "Nothing unlocked yet";
+  return (
+    <div className="mt-3">
+      <div
+        role="meter"
+        aria-label={`${name}'s budget spent`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(Math.min(1, share) * 100)}
+        aria-valuetext={text}
+        className="h-2.5 w-full overflow-hidden rounded-sm"
+        style={{ background: TRACK }}
+      >
+        <div className="h-full rounded-sm" style={{ width: `${Math.min(1, share) * 100}%`, background: spent > unlocked ? BAD : POOL }} />
+      </div>
+      <p className="mt-1 text-xs tabular-nums text-faint">{text}</p>
+    </div>
+  );
+}
+
 function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
   const max = Math.max(...rows.map((r) => r.total), 1);
   return (
@@ -343,7 +365,6 @@ export default function BudgetClient({
     person_id: me?.id ?? 0,
     month: defaultMonth,
     category: "",
-    kind: "visiting" as "travel" | "visiting",
     amount: "",
     notes: "",
     trip_id: "",
@@ -356,7 +377,6 @@ export default function BudgetClient({
   const [draft, setDraft] = useState<Record<string, string | number>>({});
   const [draftCredit, setDraftCredit] = useState(false);
   const [fPerson, setFPerson] = useState("");
-  const [fKind, setFKind] = useState("");
   const [fMonth, setFMonth] = useState("");
   const [newestFirst, setNewestFirst] = useState(true);
   const [fTrip, setFTrip] = useState("");
@@ -371,7 +391,6 @@ export default function BudgetClient({
         .filter(
           (e) =>
             (!fPerson || String(e.person_id) === fPerson) &&
-            (!fKind || e.kind === fKind) &&
             (!fMonth || e.month === fMonth) &&
             (!fTrip || (fTrip === "none" ? e.trip_id == null : String(e.trip_id) === fTrip))
         )
@@ -379,7 +398,7 @@ export default function BudgetClient({
           const byDate = dateOf(a).localeCompare(dateOf(b)) || a.month.localeCompare(b.month) || a.id - b.id;
           return newestFirst ? -byDate : byDate;
         });
-  }, [expenses, fPerson, fKind, fMonth, fTrip, newestFirst, tripStart]);
+  }, [expenses, fPerson, fMonth, fTrip, newestFirst, tripStart]);
   const shownTotal = shown.reduce((s, e) => s + e.amount, 0);
 
   function addExpense(e: React.FormEvent) {
@@ -393,7 +412,7 @@ export default function BudgetClient({
         category: form.category.trim() || "Other",
         trip_id: form.trip_id || null,
       });
-      setForm({ ...blank, person_id: form.person_id, month: form.month, kind: form.kind, trip_id: form.trip_id });
+      setForm({ ...blank, person_id: form.person_id, month: form.month, trip_id: form.trip_id });
       setFlight(emptyFlight);
     });
   }
@@ -404,7 +423,6 @@ export default function BudgetClient({
       person_id: x.person_id,
       month: x.month,
       category: x.category,
-      kind: x.kind,
       amount: Math.abs(x.amount),
       notes: x.notes,
       trip_id: x.trip_id ?? "",
@@ -458,7 +476,7 @@ export default function BudgetClient({
           <p className="text-xs text-faint">Spent</p>
           <p className="mt-1 text-2xl tabular-nums text-prose">{usd(summary.spent)}</p>
           <div className="mt-2 h-1.5 w-full rounded-sm bg-line">
-            <div className="h-full rounded-sm" style={{ width: `${poolPct * 100}%`, background: summary.remaining >= 0 ? TRAVEL : BAD }} />
+            <div className="h-full rounded-sm" style={{ width: `${poolPct * 100}%`, background: summary.remaining >= 0 ? POOL : BAD }} />
           </div>
           <p className="mt-1 text-xs text-faint">{(poolPct * 100).toFixed(0)}% of the unlocked pool</p>
         </div>
@@ -529,6 +547,7 @@ export default function BudgetClient({
                   </dd>
                 </div>
               </dl>
+              <BudgetMeter name={p.person.name} spent={p.spent} unlocked={p.unlocked} />
               <p className="mt-2 text-xs" style={{ color: ok ? OK : BAD }}>
                 {ok ? "✓ OK" : `Needs correction: ${usd(-p.remaining)} over what's unlocked`}
               </p>
@@ -537,36 +556,33 @@ export default function BudgetClient({
         })}
       </div>
 
-      {/* Where it went: kind (small) and per trip (large), then by category */}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]">
-        <section className="flex flex-col rounded-lg border border-line bg-surface p-4">
-          <h2 className="mb-4 text-sm font-medium text-subtle">Travel vs. visiting</h2>
-          <div className="flex-1">
-            <KindDonut travel={summary.travel} visiting={summary.visiting} />
-          </div>
-        </section>
-        <section className="rounded-lg border border-line bg-surface p-4">
-          <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h2 className="text-sm font-medium text-subtle">Cost per trip</h2>
-            <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-faint">
-              {summary.byCategory.map((c) => (
-                <span key={c.category}>
-                  <span style={{ color: catColors.get(c.category) }}>■</span> {c.category}
-                </span>
-              ))}
-            </span>
-          </div>
-          <TripBars rows={summary.byTrip} colors={catColors} />
-          {summary.byTrip.some((r) => r.trip_id == null) && (
-            <p className="mt-3 text-xs text-faint">
-              Link an expense to its trip (edit it below) to move it out of &ldquo;Not linked&rdquo;.
-            </p>
-          )}
-        </section>
-      </div>
+      {/* Where it went: per trip, then by category */}
+      <section className="rounded-lg border border-line bg-surface p-4">
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <h2 className="text-sm font-medium text-subtle">Cost per trip</h2>
+          <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-faint">
+            {summary.byCategory.map((c) => (
+              <span key={c.category}>
+                <span style={{ color: catColors.get(c.category) }}>■</span> {c.category}
+              </span>
+            ))}
+          </span>
+        </div>
+        <TripBars rows={summary.byTrip} colors={catColors} />
+        {summary.byTrip.some((r) => r.trip_id == null) && (
+          <p className="mt-3 text-xs text-faint">
+            Link an expense to its trip (edit it below) to move it out of &ldquo;Not linked&rdquo;.
+          </p>
+        )}
+      </section>
       <section className="rounded-lg border border-line bg-surface p-4">
         <h2 className="mb-4 text-sm font-medium text-subtle">By expense type</h2>
-        <CategoryBars rows={summary.byCategory} total={summary.spent} colors={catColors} />
+        <div className="flex flex-col gap-6 md:flex-row md:items-center md:gap-8">
+          <CategoryDonut rows={summary.byCategory} total={summary.spent} colors={catColors} />
+          <div className="min-w-0 flex-1">
+            <CategoryBars rows={summary.byCategory} total={summary.spent} colors={catColors} />
+          </div>
+        </div>
       </section>
 
       {/* Expenses (the two Expenditures tabs, merged) */}
@@ -595,10 +611,6 @@ export default function BudgetClient({
             onChange={(category) => setForm({ ...form, category })}
             className={`${inputCls} w-40`}
           />
-          <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as "travel" | "visiting" })} className={inputCls} aria-label="Travel or visiting">
-            <option value="visiting">Visiting</option>
-            <option value="travel">Travel</option>
-          </select>
           <CreditToggle credit={form.credit} onChange={(credit) => setForm({ ...form, credit })} />
           <input
             required
@@ -638,11 +650,6 @@ export default function BudgetClient({
                 {p.name}
               </option>
             ))}
-          </select>
-          <select value={fKind} onChange={(e) => setFKind(e.target.value)} className={`${inputCls} py-1 text-xs`}>
-            <option value="">Travel + visiting</option>
-            <option value="travel">Travel</option>
-            <option value="visiting">Visiting</option>
           </select>
           <select value={fMonth} onChange={(e) => setFMonth(e.target.value)} className={`${inputCls} py-1 text-xs`}>
             <option value="">All months</option>
@@ -698,10 +705,6 @@ export default function BudgetClient({
                           onChange={(category) => setDraft({ ...draft, category })}
                           className={`${inputCls} w-40`}
                         />
-                        <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} className={inputCls}>
-                          <option value="visiting">Visiting</option>
-                          <option value="travel">Travel</option>
-                        </select>
                         <CreditToggle credit={draftCredit} onChange={setDraftCredit} />
                         <input type="number" step="0.01" value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} className={`${inputCls} w-28`} />
                         <select value={draft.trip_id} onChange={(e) => setDraft({ ...draft, trip_id: e.target.value })} className={inputCls}>
@@ -759,7 +762,7 @@ export default function BudgetClient({
                     </td>
                     <td className="py-1.5 pr-3 text-prose">{personName(x.person_id)}</td>
                     <td className="py-1.5 pr-3 text-faint">
-                      <span style={{ color: x.kind === "travel" ? TRAVEL : VISITING }}>■</span> {x.category} · {x.kind === "travel" ? "Travel" : "Visiting"}
+                      <span style={{ color: catColors.get(x.category.trim() || "Other") ?? OTHER }}>■</span> {x.category}
                     </td>
                     <td className="py-1.5 pr-3 text-faint">
                       {routeLabel(x) && <span className="mr-1.5 text-subtle">✈ {routeLabel(x)}</span>}

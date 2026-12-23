@@ -12,7 +12,6 @@ export type Expense = {
   person_id: number;
   month: string;
   category: string;
-  kind: "travel" | "visiting";
   amount: number;
   notes: string;
   trip_id: number | null;
@@ -219,7 +218,6 @@ export async function listExpenses(): Promise<Expense[]> {
     person_id: num(r.person_id),
     month: str(r.month),
     category: str(r.category),
-    kind: str(r.kind) as Expense["kind"],
     amount: num(r.amount),
     notes: str(r.notes),
     trip_id: r.trip_id == null ? null : num(r.trip_id),
@@ -247,8 +245,6 @@ export type BudgetSummary = {
   fullYearPool: number;
   spent: number;
   remaining: number;
-  travel: number;
-  visiting: number;
   /** The last month unlocked for everyone, or "" when none is. */
   unlockedThrough: string;
   /** Per trip, split by expense type (category → amount). */
@@ -267,7 +263,7 @@ export type BudgetSummary = {
 /**
  * The BUDGET sheet's maths. Each person's pool is their contribution times
  * the months they've unlocked; a month's left-over can go negative as long
- * as the pool as a whole holds. Travel vs visiting is split by kind.
+ * as the pool as a whole holds.
  */
 export async function getBudgetSummary(): Promise<BudgetSummary> {
   const [cycle, people, unlocks, expenses] = await Promise.all([
@@ -332,8 +328,6 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
     fullYearPool: people.reduce((s, p) => s + p.contribution, 0) * months.length,
     spent,
     remaining: unlockedPool - spent,
-    travel: inCycle.filter((e) => e.kind === "travel").reduce((s, e) => s + e.amount, 0),
-    visiting: inCycle.filter((e) => e.kind === "visiting").reduce((s, e) => s + e.amount, 0),
     unlockedThrough,
     byTrip,
     byCategory,
@@ -475,7 +469,6 @@ export async function getTrip(id: number): Promise<{
       person_id: num(r.person_id),
       month: str(r.month),
       category: str(r.category),
-      kind: str(r.kind) as Expense["kind"],
       amount: num(r.amount),
       notes: str(r.notes),
       trip_id: num(r.trip_id),

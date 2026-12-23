@@ -864,7 +864,6 @@ export default function TripClient({
     person_id: me?.id ?? 0,
     month: trip.start_date.slice(0, 7),
     category: "",
-    kind: "travel",
     amount: "",
     notes: "",
     credit: false,
@@ -1951,7 +1950,7 @@ export default function TripClient({
                     <span className="text-prose">{x.person_name}</span>
                   </span>
                   <span className="min-w-0 truncate text-xs text-faint">
-                    {x.category} · {x.kind}
+                    {x.category}
                     {routeLabel(x) && <span className="ml-1.5 text-subtle">✈ {routeLabel(x)}</span>}
                     {x.notes && <> · {x.notes}</>}
                   </span>
@@ -2010,10 +2009,6 @@ export default function TripClient({
                 onChange={(category) => setXForm({ ...xForm, category })}
                 className={`${inputCls} w-36`}
               />
-              <select value={xForm.kind} onChange={(e) => setXForm({ ...xForm, kind: e.target.value })} className={inputCls}>
-                <option value="travel">Travel</option>
-                <option value="visiting">Visiting</option>
-              </select>
               <CreditToggle credit={xForm.credit} onChange={(credit) => setXForm({ ...xForm, credit })} />
               <input
                 required
