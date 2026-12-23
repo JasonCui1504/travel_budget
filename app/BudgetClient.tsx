@@ -265,6 +265,29 @@ function CategoryDonut({ rows, total, colors }: { rows: BudgetSummary["byCategor
   );
 }
 
+/** How much of one person's unlocked budget is spent. Past 100% the bar is full and red; the label keeps counting. */
+function BudgetMeter({ name, spent, unlocked }: { name: string; spent: number; unlocked: number }) {
+  const share = unlocked > 0 ? Math.max(0, spent / unlocked) : spent > 0 ? 1 : 0;
+  const text = unlocked > 0 ? `${(share * 100).toFixed(0)}% of unlocked budget spent` : "Nothing unlocked yet";
+  return (
+    <div className="mt-3">
+      <div
+        role="meter"
+        aria-label={`${name}'s budget spent`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(Math.min(1, share) * 100)}
+        aria-valuetext={text}
+        className="h-2.5 w-full overflow-hidden rounded-sm"
+        style={{ background: TRACK }}
+      >
+        <div className="h-full rounded-sm" style={{ width: `${Math.min(1, share) * 100}%`, background: spent > unlocked ? BAD : POOL }} />
+      </div>
+      <p className="mt-1 text-xs tabular-nums text-faint">{text}</p>
+    </div>
+  );
+}
+
 function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
   const max = Math.max(...rows.map((r) => r.total), 1);
   return (
@@ -518,6 +541,7 @@ export default function BudgetClient({
                   </dd>
                 </div>
               </dl>
+              <BudgetMeter name={p.person.name} spent={p.spent} unlocked={p.unlocked} />
               <p className="mt-2 text-xs" style={{ color: ok ? OK : BAD }}>
                 {ok ? "✓ OK" : `Needs correction: ${usd(-p.remaining)} over what's unlocked`}
               </p>
