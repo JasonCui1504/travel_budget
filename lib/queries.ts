@@ -39,7 +39,9 @@ export type Trip = {
   show_route: boolean;
   /** The trip page's map is switched off. */
   hide_map: boolean;
-  /** Hidden from everyone until the admin passphrase is entered (see lib/auth.ts). */
+  /** Emails go out on their own: weekly progress updates, then daily the week before. */
+  auto_email: boolean;
+  /** Hidden from everyone until it's unhidden with the secret word (see /admin). */
   hidden: boolean;
 };
 /** A to-do from the budget page, with an optional cost estimate and trip. */
@@ -64,6 +66,11 @@ export type TripEvent = {
   map_link: string;
   reservation_link: string;
   other_link: string;
+  /** Where the event's pin is, when one was dropped or a suggestion picked; else the location text is looked up. */
+  lat: number | null;
+  lng: number | null;
+  /** Ticked off on the day (Travel mode): drawn greyed out. */
+  done: boolean;
   /** Transit events: each traveller's flight. */
   flights: Flight[];
 };
@@ -113,14 +120,26 @@ export type EstimatedExpense = { id: number; trip_id: number; item: string; cate
 
 /**
  * SQL that's true when the trip `col` is visible: no trip, or a trip that isn't
- * hidden. With showHidden everything is visible. Hidden trips' rows are left
- * out in SQL so nothing about them reaches a page or feed.
+ * hidden. Hidden trips' rows are left out in SQL so nothing about them reaches a page or feed.
  */
-function visible(col: string, showHidden: boolean): string {
-  return showHidden ? "1" : `(${col} IS NULL OR ${col} NOT IN (SELECT id FROM trips WHERE hidden = 1))`;
+function visible(col: string): string {
+  return `(${col} IS NULL OR ${col} NOT IN (SELECT id FROM trips WHERE hidden = 1))`;
 }
 
-export const CATEGORIES = ["Flights", "Hotels", "Dates", "Car", "Other Transportation", "Other"];
+/**
+ * The expense types, for expenses and trip estimates alike. Seven so each gets
+ * its own chart colour. "Flights" must keep "flight" in its name: that's what
+ * gives an expense its route fields (lib/flight.ts).
+ */
+export const CATEGORIES = [
+  "Flights", // airfare, bag fees, seats
+  "Lodging", // hotels, Airbnb, resort fees
+  "Getting around", // rental car, gas, parking, tolls, rideshare, trains, transit
+  "Food & drink", // everyday meals, groceries, coffee
+  "Dates & activities", // special dinners, shows, tickets, attractions
+  "Gifts & shopping", // presents, souvenirs, things bought there
+  "Other",
+];
 
 /** Every month from start to end inclusive, as YYYY-MM. */
 export function monthsBetween(start: string, end: string): string[] {
@@ -191,9 +210,9 @@ export async function getUnlocks(): Promise<Map<string, boolean>> {
   return new Map(rs.rows.map((r) => [`${num(r.person_id)}|${str(r.month)}`, num(r.unlocked) === 1]));
 }
 
-export async function listExpenses(showHidden = false): Promise<Expense[]> {
+export async function listExpenses(): Promise<Expense[]> {
   const db = await getTravelDb();
-  const rs = await db.execute(`SELECT * FROM expenses WHERE ${visible("trip_id", showHidden)} ORDER BY month DESC, id DESC`);
+  const rs = await db.execute(`SELECT * FROM expenses WHERE ${visible("trip_id")} ORDER BY month DESC, id DESC`);
   return rs.rows.map((r) => ({
     id: num(r.id),
     person_id: num(r.person_id),
@@ -237,7 +256,8 @@ export type BudgetSummary = {
     total: number;
     categories: Record<string, number>;
   }[];
-  byCategory: { category: string; total: number; count: number }[];
+  /** count: expenses; credits: credits (negative amounts), which are netted into total. */
+  byCategory: { category: string; total: number; count: number; credits: number }[];
 };
 
 /**
@@ -245,12 +265,12 @@ export type BudgetSummary = {
  * the months they've unlocked; a month's left-over can go negative as long
  * as the pool as a whole holds.
  */
-export async function getBudgetSummary(showHidden = false): Promise<BudgetSummary> {
+export async function getBudgetSummary(): Promise<BudgetSummary> {
   const [cycle, people, unlocks, expenses] = await Promise.all([
     getCycle(),
     listPeople(),
     getUnlocks(),
-    listExpenses(showHidden),
+    listExpenses(),
   ]);
   const months = monthsBetween(cycle.start_month, cycle.end_month);
   const inCycle = expenses.filter((e) => e.month >= cycle.start_month && e.month <= cycle.end_month);
@@ -273,10 +293,10 @@ export async function getBudgetSummary(showHidden = false): Promise<BudgetSummar
     [...months].reverse().find((m) => summaries.every((p) => p.months.find((r) => r.month === m)?.unlocked)) ?? "";
 
   // Spending per trip (expenses not linked to a trip grouped together) and per category.
-  const trips = await listTrips(showHidden);
+  const trips = await listTrips();
   const tripById = new Map(trips.map((t) => [t.id, t]));
   const tripTotals = new Map<number | null, { total: number; categories: Record<string, number> }>();
-  const catTotals = new Map<string, { total: number; count: number }>();
+  const catTotals = new Map<string, { total: number; count: number; credits: number }>();
   for (const e of inCycle) {
     const key = e.trip_id != null && tripById.has(e.trip_id) ? e.trip_id : null;
     const cat = e.category.trim() || "Other";
@@ -284,9 +304,10 @@ export async function getBudgetSummary(showHidden = false): Promise<BudgetSummar
     t.total += e.amount;
     t.categories[cat] = (t.categories[cat] ?? 0) + e.amount;
     tripTotals.set(key, t);
-    const c = catTotals.get(cat) ?? { total: 0, count: 0 };
+    const c = catTotals.get(cat) ?? { total: 0, count: 0, credits: 0 };
     c.total += e.amount;
-    c.count += 1;
+    if (e.amount < 0) c.credits += 1;
+    else c.count += 1;
     catTotals.set(cat, c);
   }
   const byTrip = [...tripTotals.entries()]
@@ -327,27 +348,28 @@ function rowToTrip(r: Record<string, unknown>): Trip {
     time_zone: str(r.time_zone),
     show_route: num(r.show_route) === 1,
     hide_map: num(r.hide_map) === 1,
+    auto_email: r.auto_email == null ? true : num(r.auto_email) === 1,
     hidden: num(r.hidden) === 1,
   };
 }
 
-export async function listTrips(showHidden = false): Promise<(Trip & { spent: number })[]> {
+export async function listTrips(): Promise<(Trip & { spent: number })[]> {
   const db = await getTravelDb();
   const rs = await db.execute(
     `SELECT t.*, COALESCE((SELECT SUM(amount) FROM expenses e WHERE e.trip_id = t.id), 0) AS spent
-     FROM trips t WHERE ${showHidden ? "1" : "t.hidden = 0"} ORDER BY start_date DESC, id DESC`
+     FROM trips t WHERE t.hidden = 0 ORDER BY start_date DESC, id DESC`
   );
   return rs.rows.map((r) => ({ ...rowToTrip(r), spent: num(r.spent) }));
 }
 
-/** Whether a trip exists and may be seen: false for a hidden trip unless showHidden. */
-export async function tripVisible(id: number, showHidden = false): Promise<boolean> {
+/** Whether a trip exists and isn't hidden. */
+export async function tripVisible(id: number): Promise<boolean> {
   const db = await getTravelDb();
   const rs = await db.execute({ sql: "SELECT hidden FROM trips WHERE id = ?", args: [id] });
-  return rs.rows.length > 0 && (showHidden || num(rs.rows[0].hidden) === 0);
+  return rs.rows.length > 0 && num(rs.rows[0].hidden) === 0;
 }
 
-export async function getTrip(id: number, showHidden = false): Promise<{
+export async function getTrip(id: number): Promise<{
   trip: Trip;
   events: TripEvent[];
   days: TripDay[];
@@ -358,7 +380,7 @@ export async function getTrip(id: number, showHidden = false): Promise<{
   const db = await getTravelDb();
   const t = await db.execute({ sql: "SELECT * FROM trips WHERE id = ?", args: [id] });
   if (t.rows.length === 0) return null;
-  if (num(t.rows[0].hidden) === 1 && !showHidden) return null;
+  if (num(t.rows[0].hidden) === 1) return null;
   const [events, days, expenses, ideas, flights, estimates] = await Promise.all([
     db.execute({ sql: "SELECT * FROM trip_events WHERE trip_id = ? ORDER BY date, start_hour", args: [id] }),
     db.execute({ sql: "SELECT * FROM trip_days WHERE trip_id = ? ORDER BY date", args: [id] }),
@@ -409,6 +431,9 @@ export async function getTrip(id: number, showHidden = false): Promise<{
       map_link: str(r.map_link),
       reservation_link: str(r.reservation_link),
       other_link: str(r.other_link),
+      lat: r.lat == null ? null : num(r.lat),
+      lng: r.lng == null ? null : num(r.lng),
+      done: num(r.done) === 1,
       flights: flightsByEvent.get(num(r.id)) ?? [],
     })),
     days: days.rows.map((r) => ({
@@ -481,11 +506,11 @@ export type Planning = {
 };
 
 /** To-dos, open ones first (oldest first), then finished ones. */
-export async function listTodos(showHidden = false): Promise<Todo[]> {
+export async function listTodos(): Promise<Todo[]> {
   const db = await getTravelDb();
   const rs = await db.execute(
     `SELECT d.*, t.name AS trip_name FROM travel_todos d LEFT JOIN trips t ON t.id = d.trip_id
-     WHERE ${showHidden ? "1" : "COALESCE(t.hidden, 0) = 0"}
+     WHERE COALESCE(t.hidden, 0) = 0
      ORDER BY d.done, d.id`
   );
   return rs.rows.map((r) => ({
@@ -516,7 +541,7 @@ export type TripStart = {
  * drifts if that zone changes later. A flight placed the day before (a
  * late-night departure) counts too.
  */
-export async function tripStarts(showHidden = false): Promise<Record<number, TripStart>> {
+export async function tripStarts(): Promise<Record<number, TripStart>> {
   const db = await getTravelDb();
   const rs = await db.execute(
     `SELECT t.id, t.time_zone, e.date, e.start_hour, f.from_code, f.depart
@@ -524,7 +549,7 @@ export async function tripStarts(showHidden = false): Promise<Record<number, Tri
      JOIN trip_events e ON e.trip_id = t.id
      LEFT JOIN trip_flights f ON f.event_id = e.id
      WHERE (e.date = t.start_date OR (e.date = date(t.start_date, '-1 day') AND f.id IS NOT NULL))
-       AND ${showHidden ? "1" : "t.hidden = 0"}`
+       AND t.hidden = 0`
   );
   const best = new Map<number, { at: number; start: TripStart }>();
   for (const r of rs.rows) {
@@ -551,13 +576,12 @@ export async function tripStarts(showHidden = false): Promise<Record<number, Tri
 const addDay = (d: string) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10);
 
 /** What still needs doing across trips that haven't ended: bookings and cancellation deadlines. */
-export async function getPlanning(today: string, showHidden = false): Promise<Planning> {
-  const shown = showHidden ? "1" : "t.hidden = 0";
+export async function getPlanning(today: string): Promise<Planning> {
   const db = await getTravelDb();
   const [events, stays, starts, todos] = await Promise.all([
     db.execute({
       sql: `SELECT e.trip_id, t.name AS trip_name, e.date, e.title FROM trip_events e JOIN trips t ON t.id = e.trip_id
-            WHERE e.status = 'not_booked' AND t.done = 0 AND ${shown} AND t.end_date >= ? AND e.date BETWEEN t.start_date AND t.end_date
+            WHERE e.status = 'not_booked' AND t.done = 0 AND t.hidden = 0 AND t.end_date >= ? AND e.date BETWEEN t.start_date AND t.end_date
             ORDER BY t.start_date, e.date, e.start_hour`,
       args: [today],
     }),
@@ -565,12 +589,12 @@ export async function getPlanning(today: string, showHidden = false): Promise<Pl
       sql: `SELECT d.trip_id, t.name AS trip_name, d.date, d.accommodation, d.accommodation_status, d.cancel_by, d.non_refundable,
                    d.car, d.car_status, d.car_cancel_by, d.car_non_refundable
             FROM trip_days d JOIN trips t ON t.id = d.trip_id
-            WHERE (d.accommodation != '' OR d.car != '') AND t.done = 0 AND ${shown} AND t.end_date >= ? AND d.date BETWEEN t.start_date AND t.end_date
+            WHERE (d.accommodation != '' OR d.car != '') AND t.done = 0 AND t.hidden = 0 AND t.end_date >= ? AND d.date BETWEEN t.start_date AND t.end_date
             ORDER BY t.start_date, d.trip_id, d.date`,
       args: [today],
     }),
-    tripStarts(showHidden),
-    listTodos(showHidden),
+    tripStarts(),
+    listTodos(),
   ]);
 
   const byTrip = new Map<number, Planning["toBook"][number]>();

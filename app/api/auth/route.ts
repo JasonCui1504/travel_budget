@@ -1,6 +1,5 @@
 import { NextRequest } from "next/server";
 import {
-  clearAdminCookieHeader,
   clearCookieHeader,
   configured,
   createSessionToken,
@@ -51,7 +50,6 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE() {
   const res = Response.json({ ok: true });
-  res.headers.append("Set-Cookie", clearCookieHeader());
-  res.headers.append("Set-Cookie", clearAdminCookieHeader());
+  res.headers.set("Set-Cookie", clearCookieHeader());
   return res;
 }

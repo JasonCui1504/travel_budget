@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { EstimatedExpense } from "@/lib/queries";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
+import { CategorySelect } from "../../CategorySelect";
 
 /**
  * A trip's estimated costs, below its Expenses: what's still expected to be
@@ -49,11 +50,11 @@ export default function EstimatedExpenses({
         onChange={(e) => set({ ...v, item: e.target.value })}
         className={`${inputCls} min-w-[160px] flex-1`}
       />
-      <input
-        list="trip-estimate-categories"
-        placeholder="Type (e.g. Hotels)"
+      <CategorySelect
+        categories={categories}
+        placeholder="No type"
         value={v.category}
-        onChange={(e) => set({ ...v, category: e.target.value })}
+        onChange={(category) => set({ ...v, category })}
         className={`${inputCls} w-36`}
       />
       <input
@@ -77,11 +78,6 @@ export default function EstimatedExpenses({
           {usd(total)} estimated · with {usd(spent)} logged, about <span className="text-prose">{usd(spent + total)}</span> in all
         </span>
       </div>
-      <datalist id="trip-estimate-categories">
-        {categories.map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
       <ul className="flex flex-col">
         {estimates.map((x) =>
           editId === x.id ? (

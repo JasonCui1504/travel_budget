@@ -15,8 +15,12 @@ export const EXPENSE_FIELDS = [
   { name: "round_trip", type: "number", nullable: true },
 ] as const;
 
-/** A new flight must say where from, where to, and whether it's a round trip. */
+/**
+ * A new flight must say where from, where to, and whether it's a round trip.
+ * A credit (a negative amount, e.g. an airline voucher or a discount) needn't.
+ */
 export function validateNewExpense(b: Record<string, unknown>): string | null {
+  if (Number(b.amount) < 0) return null;
   if (!isFlight(String(b.category ?? ""))) return null;
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   if (!s(b.flight_from) || !s(b.flight_to)) return "Flights need where from and where to";
