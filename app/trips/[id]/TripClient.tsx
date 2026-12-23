@@ -559,7 +559,6 @@ export default function TripClient({
     person_id: me?.id ?? 0,
     month: trip.start_date.slice(0, 7),
     category: "",
-    kind: "travel",
     amount: "",
     notes: "",
   });
@@ -1432,7 +1431,7 @@ export default function TripClient({
                 </span>
                 <span className="text-prose">{x.person_name}</span>
                 <span className="text-xs text-faint">
-                  {x.category} · {x.kind}
+                  {x.category}
                 </span>
                 <span className="truncate text-xs text-faint">
                   {routeLabel(x) && <span className="mr-1 text-subtle">✈ {routeLabel(x)}</span>}
@@ -1484,10 +1483,6 @@ export default function TripClient({
                   <option key={c} value={c} />
                 ))}
               </datalist>
-              <select value={xForm.kind} onChange={(e) => setXForm({ ...xForm, kind: e.target.value })} className={inputCls}>
-                <option value="travel">Travel</option>
-                <option value="visiting">Visiting</option>
-              </select>
               <input required type="number" step="0.01" placeholder="Amount" value={xForm.amount} onChange={(e) => setXForm({ ...xForm, amount: e.target.value })} className={`${inputCls} w-24`} />
               <input placeholder="Notes" value={xForm.notes} onChange={(e) => setXForm({ ...xForm, notes: e.target.value })} className={`${inputCls} flex-1`} />
               {isFlight(xForm.category) && <FlightFields name="trip-flight" value={xFlight} onChange={setXFlight} required />}

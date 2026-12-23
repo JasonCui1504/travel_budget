@@ -8,6 +8,8 @@ type Field = {
   required?: boolean;
   nullable?: boolean;
   values?: readonly string[];
+  /** Stored when the field is left blank. */
+  default?: string | number;
 };
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -45,6 +47,7 @@ async function write(what: string, fn: () => Promise<Response>): Promise<Respons
 function coerce(f: Field, raw: unknown): [unknown] | string {
   if (raw == null || raw === "") {
     if (f.required) return `${f.name} is required`;
+    if (f.default !== undefined) return [f.default];
     return f.nullable ? [null] : [f.type === "number" ? 0 : f.type === "bool" ? 0 : ""];
   }
   switch (f.type) {
