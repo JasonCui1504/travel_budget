@@ -200,6 +200,71 @@ function TripBars({ rows, colors }: { rows: BudgetSummary["byTrip"]; colors: Map
   );
 }
 
+/** Spending by expense type as a donut. The bars beside it are its legend; hover or tap a slice to read it in the middle. */
+function CategoryDonut({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
+  const [active, setActive] = useState<string | null>(null);
+  // Types past the palette all wear the same grey, so they share one slice. Net refunds have no slice.
+  const named = rows.slice(0, CATEGORY_COLORS.length);
+  const rest = rows.slice(CATEGORY_COLORS.length);
+  const parts = [
+    ...named.map((r) => ({ key: r.category, label: r.category, value: r.total, color: colors.get(r.category) ?? OTHER })),
+    { key: "\0rest", label: `${rest.length} smaller ${rest.length === 1 ? "type" : "types"}`, value: rest.reduce((t, r) => t + Math.max(0, r.total), 0), color: OTHER },
+  ].filter((x) => x.value > 0);
+  const whole = parts.reduce((t, x) => t + x.value, 0);
+  if (whole <= 0) return null;
+  const r = 54;
+  const C = 2 * Math.PI * r;
+  const gap = parts.length > 1 ? 2 : 0;
+  const slices = parts.map((x, i) => ({
+    ...x,
+    len: (x.value / whole) * C,
+    from: (parts.slice(0, i).reduce((t, y) => t + y.value, 0) / whole) * 360 - 90,
+  }));
+  const sel = slices.find((x) => x.key === active);
+  const label = sel?.label ?? "Spent";
+  return (
+    <svg
+      viewBox="0 0 140 140"
+      className="mx-auto w-48 shrink-0"
+      role="img"
+      aria-label={`Spending by expense type: ${slices.map((x) => `${x.label} ${usd(x.value, 0)}`).join(", ")}`}
+      onMouseLeave={() => setActive(null)}
+    >
+      {slices.map((x) => (
+        <circle
+          key={x.key}
+          cx="70"
+          cy="70"
+          r={r}
+          fill="none"
+          stroke={x.color}
+          strokeWidth="18"
+          strokeDasharray={`${Math.max(0.75, x.len - gap)} ${C}`}
+          transform={`rotate(${x.from} 70 70)`}
+          pointerEvents="stroke"
+          className="transition-opacity"
+          opacity={!sel || sel.key === x.key ? 1 : 0.35}
+          onMouseEnter={() => setActive(x.key)}
+          onClick={() => setActive(x.key)}
+        />
+      ))}
+      <g textAnchor="middle" pointerEvents="none">
+        <text x="70" y="60" fontSize="9" fill="#8aa498">
+          {label.length > 16 ? `${label.slice(0, 15)}…` : label}
+        </text>
+        <text x="70" y="77" fontSize="15" fill="#deeade">
+          {usd(sel ? sel.value : total, 0)}
+        </text>
+        {sel && (
+          <text x="70" y="90" fontSize="9" fill="#8aa498">
+            {((sel.value / whole) * 100).toFixed(0)}%
+          </text>
+        )}
+      </g>
+    </svg>
+  );
+}
+
 function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
   const max = Math.max(...rows.map((r) => r.total), 1);
   return (
@@ -217,7 +282,7 @@ function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory
             </span>
           </div>
           <div className="mt-1 h-2 w-full rounded-sm" style={{ background: TRACK }}>
-            <div className="h-full rounded-sm" style={{ width: `${(r.total / max) * 100}%`, background: colors.get(r.category) }} />
+            <div className="h-full rounded-sm" style={{ width: `${Math.max(0, r.total / max) * 100}%`, background: colors.get(r.category) }} />
           </div>
         </div>
       ))}
@@ -482,7 +547,12 @@ export default function BudgetClient({
       </section>
       <section className="rounded-lg border border-line bg-surface p-4">
         <h2 className="mb-4 text-sm font-medium text-subtle">By expense type</h2>
-        <CategoryBars rows={summary.byCategory} total={summary.spent} colors={catColors} />
+        <div className="flex flex-col gap-6 md:flex-row md:items-center md:gap-8">
+          <CategoryDonut rows={summary.byCategory} total={summary.spent} colors={catColors} />
+          <div className="min-w-0 flex-1">
+            <CategoryBars rows={summary.byCategory} total={summary.spent} colors={catColors} />
+          </div>
+        </div>
       </section>
 
       {/* Expenses (the two Expenditures tabs, merged) */}
