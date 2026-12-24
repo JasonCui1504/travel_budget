@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, btnCls, inputCls } from "../api";
+import { clearOfflineCopy } from "../offline";
 
 type Row = { id: number; name: string; start_date: string };
 
@@ -19,6 +20,7 @@ export default function HideClient({ trips }: { trips: Row[] }) {
     setMessage("");
     try {
       const r = await api<{ hidden?: number; unhidden?: number }>("hide", "POST", { word, trip_id: tripId ? Number(tripId) : undefined });
+      await clearOfflineCopy();
       setMessage(r.unhidden != null ? `Unhid ${r.unhidden} trip${r.unhidden === 1 ? "" : "s"}.` : "Hidden.");
       setWord("");
       setTripId("");

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { api } from "./api";
+import { clearOfflineCopy } from "./offline";
+import OfflineCopy from "./OfflineCopy";
 
 const LINKS = [
   { href: "/", label: "Budget" },
@@ -14,10 +16,12 @@ const LINKS = [
 export default function Header({ user }: { user: string }) {
   const path = usePathname();
   async function signOut() {
+    await clearOfflineCopy();
     await api("auth", "DELETE");
     window.location.href = "/login";
   }
   return (
+    <>
     <div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line pb-3">
       <span className="text-sm font-medium tracking-wide text-prose">Llama + Shrimp Travels</span>
       <nav className="flex gap-1">
@@ -43,5 +47,7 @@ export default function Header({ user }: { user: string }) {
         </button>
       </span>
     </div>
+    <OfflineCopy user={user} />
+    </>
   );
 }
