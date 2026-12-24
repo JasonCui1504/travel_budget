@@ -292,6 +292,72 @@ function BudgetMeter({ name, spent, unlocked }: { name: string; spent: number; u
   );
 }
 
+/** The year's budget against what's spent plus what upcoming trips are estimated to cost, then month by month. */
+function ForecastCard({ summary }: { summary: BudgetSummary }) {
+  const { forecast: f, spent, fullYearPool: pool } = summary;
+  const total = spent + f.estimated;
+  const left = pool - total;
+  const scale = Math.max(pool, total, 1);
+  const width = (v: number) => `${(Math.max(0, v) / scale) * 100}%`;
+  const tripLinks = (trips: { id: number; name: string }[]) =>
+    trips.map((t, i) => (
+      <span key={t.id}>
+        {i > 0 && ", "}
+        <Link href={`/trips/${t.id}`} className="underline-offset-2 hover:text-prose hover:underline">
+          {t.name}
+        </Link>
+      </span>
+    ));
+  return (
+    <section className="rounded-lg border border-line bg-surface p-4">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-sm font-medium text-subtle">Forecast for the year</h2>
+        <span className="text-sm tabular-nums" style={{ color: left >= 0 ? OK : BAD }}>
+          {left >= 0 ? `${usd(left, 0)} left after planned trips` : `${usd(-left, 0)} over the year's budget`}
+        </span>
+      </div>
+      <div className="flex h-3.5 w-full gap-0.5 overflow-hidden rounded" style={{ background: TRACK }} aria-hidden>
+        <div style={{ width: width(spent), background: POOL }} />
+        <div style={{ width: width(f.estimated), background: left >= 0 ? `${POOL}80` : BAD }} />
+      </div>
+      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-faint">
+        <span>
+          <span style={{ color: POOL }}>■</span> {usd(spent, 0)} spent
+        </span>
+        <span>
+          <span style={{ color: left >= 0 ? `${POOL}80` : BAD }}>■</span> {usd(f.estimated, 0)} estimated
+        </span>
+        <span>
+          {usd(total, 0)} of {usd(pool, 0)} for the year
+        </span>
+      </p>
+      {f.months.length > 0 && (
+        <ul className="mt-3 flex flex-col">
+          {f.months.map((m) => (
+            <li key={m.month} className="flex items-baseline gap-3 border-t border-line py-1.5 text-sm">
+              <span className="w-8 shrink-0 font-semibold text-prose">{monthName(m.month)}</span>
+              <span className="min-w-0 flex-1 text-subtle">{tripLinks(m.trips)}</span>
+              <span className="shrink-0 text-right tabular-nums text-prose">
+                ~{usd(m.estimated, 0)}
+                <span
+                  className="block text-xs sm:ml-3 sm:inline-block sm:w-24"
+                  style={{ color: m.left >= 0 ? OK : BAD }}
+                  title={`If every month through ${monthName(m.month, true)} is unlocked`}
+                >
+                  {m.left >= 0 ? `${usd(m.left, 0)} left` : `${usd(-m.left, 0)} short`}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {f.months.length > 0 && <p className="mt-1 text-xs text-faint">Left or short is against what&rsquo;s unlocked by that month.</p>}
+      {f.unestimated.length > 0 && <p className="mt-2 text-xs text-faint">Not included, no estimated costs yet: {tripLinks(f.unestimated)}</p>}
+      {f.months.length === 0 && f.unestimated.length === 0 && <p className="mt-2 text-xs text-faint">No trips coming up in this budget year.</p>}
+    </section>
+  );
+}
+
 function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
   const max = Math.max(...rows.map((r) => r.total), 1);
   return (
@@ -555,6 +621,8 @@ export default function BudgetClient({
           );
         })}
       </div>
+
+      <ForecastCard summary={summary} />
 
       {/* Where it went: per trip, then by category */}
       <section className="rounded-lg border border-line bg-surface p-4">

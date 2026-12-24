@@ -258,6 +258,16 @@ export type BudgetSummary = {
   }[];
   /** count: expenses; credits: credits (negative amounts), which are netted into total. */
   byCategory: { category: string; total: number; count: number; credits: number }[];
+  forecast: Forecast;
+};
+
+/** Where the year is heading: what's spent plus the estimated costs of trips still to come. */
+export type Forecast = {
+  estimated: number;
+  /** Months with estimated costs. left: what the pool has once they're paid, if every month up to then is unlocked. */
+  months: { month: string; trips: { id: number; name: string; estimated: number }[]; estimated: number; left: number }[];
+  /** Trips still to come with no estimated costs, so not in the forecast. */
+  unestimated: { id: number; name: string }[];
 };
 
 /**
@@ -331,6 +341,43 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
     unlockedThrough,
     byTrip,
     byCategory,
+    forecast: await getForecast(months, summaries, trips, spent),
+  };
+}
+
+/**
+ * Trips that are over or done are left out: whatever estimates they still have
+ * were paid (and logged) or never happened. A trip's estimates count in the
+ * month it starts, or this month once it's under way. Everything logged counts
+ * from the start, as it does in "Available now".
+ */
+async function getForecast(months: string[], people: PersonSummary[], trips: Trip[], spent: number): Promise<Forecast> {
+  const db = await getTravelDb();
+  const rs = await db.execute("SELECT trip_id, SUM(amount) AS total FROM trip_estimated_expenses GROUP BY trip_id");
+  const totals = new Map(rs.rows.map((r) => [num(r.trip_id), num(r.total)]));
+  const today = new Date().toISOString().slice(0, 10);
+  const thisMonth = today.slice(0, 7);
+  const monthOf = (t: Trip) => (t.start_date.slice(0, 7) > thisMonth ? t.start_date.slice(0, 7) : thisMonth);
+  const ahead = trips
+    .filter((t) => !t.done && t.end_date >= today && months.includes(monthOf(t)))
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+
+  let estimated = 0;
+  const rows: Forecast["months"] = [];
+  for (const month of months) {
+    const due = ahead
+      .filter((t) => monthOf(t) === month && (totals.get(t.id) ?? 0) > 0)
+      .map((t) => ({ id: t.id, name: t.name, estimated: totals.get(t.id)! }));
+    if (due.length === 0) continue;
+    const sum = due.reduce((s, t) => s + t.estimated, 0);
+    estimated += sum;
+    const pool = people.reduce((s, p) => s + p.person.contribution * p.months.filter((m) => m.unlocked || m.month <= month).length, 0);
+    rows.push({ month, trips: due, estimated: sum, left: pool - spent - estimated });
+  }
+  return {
+    estimated,
+    months: rows,
+    unestimated: ahead.filter((t) => !((totals.get(t.id) ?? 0) > 0)).map((t) => ({ id: t.id, name: t.name })),
   };
 }
 
