@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { NextRequest } from "next/server";
+import { FILES_DAYS_BEFORE } from "@/app/offline";
 import { requireUser } from "@/lib/auth";
 import { listDocuments } from "@/lib/documents";
 import { listTrips } from "@/lib/queries";
@@ -8,9 +9,10 @@ export const dynamic = "force-dynamic";
 
 /**
  * What's worth keeping for offline (app/OfflineCopy.tsx): the budget, the trip
- * list, the next few trips and those trips' documents. `version` changes when
- * a document is added, removed, renamed or linked elsewhere, so the copy is
- * saved again without waiting for the next day.
+ * list and the next few trips, plus the documents of trips about to start or
+ * under way (files take far more space than pages). `version` changes when that
+ * set does, or a document is renamed or linked elsewhere, so the copy is saved
+ * again without waiting for the next day.
  */
 export async function GET(request: NextRequest) {
   const auth = requireUser(request);
@@ -21,7 +23,8 @@ export async function GET(request: NextRequest) {
     .filter((t) => t.end_date >= since)
     .sort((a, b) => a.start_date.localeCompare(b.start_date))
     .slice(0, 6);
-  const documents = (await Promise.all(trips.map((t) => listDocuments(t.id)))).flat();
+  const soon = new Date(Date.now() + FILES_DAYS_BEFORE * 86_400_000).toISOString().slice(0, 10);
+  const documents = (await Promise.all(trips.filter((t) => t.start_date <= soon).map((t) => listDocuments(t.id)))).flat();
   const version = createHash("sha256")
     .update(JSON.stringify(documents.map((d) => [d.id, d.trip_id, d.event_id, d.name])))
     .digest("hex")

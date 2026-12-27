@@ -409,7 +409,7 @@ export default function TripClient({
   calendarToken: string;
   /** This trip's places on the Atlas, for the photos drawer. */
   atlas: AtlasPlace[];
-  /** Uploaded vouchers and the like, some linked to an event. */
+  /** Uploaded PDFs and images, some linked to an event. */
   documents: TripDocument[];
 }) {
   const router = useRouter();
@@ -2356,7 +2356,7 @@ export default function TripClient({
             {draft.id ? (
               <EventDocuments tripId={trip.id} eventId={draft.id} documents={documents} />
             ) : (
-              <p className="text-xs text-faint">📎 Once it&apos;s added, open the event to attach vouchers or documents.</p>
+              <p className="text-xs text-faint">📎 Once it&apos;s added, open the event to attach PDFs or images.</p>
             )}
             {error && <p className="text-sm text-red-400">{error}</p>}
             <div className="flex items-center gap-2">

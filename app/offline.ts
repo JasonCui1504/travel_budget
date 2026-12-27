@@ -7,6 +7,8 @@ const DAY = 86_400_000;
 /** Window events: a trip's documents changed, so the copy is out of date / the copy has been brought up to date. */
 export const OFFLINE_STALE = "travel-offline-stale";
 export const OFFLINE_SAVED = "travel-offline-saved";
+/** A trip's files are saved from this many days before it starts until it's over, to save space. */
+export const FILES_DAYS_BEFORE = 3;
 /** Marks a page served from the copy; its content is when it was saved. */
 export const OFFLINE_META = "offline-copy";
 
