@@ -5,7 +5,7 @@ import { getTravelDb } from "./db";
 // tied to a trip and holding memories (photos, links, notes).
 //
 // Photos aren't stored in the app or its database: they go to a private
-// Vercel Blob store (BLOB_READ_WRITE_TOKEN, set when a Blob store is connected
+// Vercel Blob store (BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID, set when a Blob store is connected
 // to the Vercel project) and are only served back through
 // /api/atlas/photo/<id>, behind the sign-in. A photo can also just be an image
 // URL hosted anywhere else.
@@ -38,7 +38,8 @@ export const MEMORY_KINDS = ["photo", "link", "note"] as const;
 
 /** Whether photo uploads are set up (a Vercel Blob store is connected). */
 export function uploadsEnabled(): boolean {
-  return !!process.env.BLOB_READ_WRITE_TOKEN;
+  // Connecting a store sets either a read-write token, or just the store's id (the SDK then signs in with Vercel's own OIDC token).
+  return !!(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
 }
 
 /** Places on hidden trips (and their memories) are left out everywhere. */
