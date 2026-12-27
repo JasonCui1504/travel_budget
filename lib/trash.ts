@@ -1,5 +1,5 @@
 import type { Client, InStatement } from "@libsql/client";
-import { removePhotos } from "./atlas";
+import { removeUploads } from "./atlas";
 import { getTravelDb } from "./db";
 
 /**
@@ -15,8 +15,8 @@ type Row = Record<string, unknown>;
 /** What a bin entry holds: the rows to put back, parents before children. */
 type Snapshot = {
   rows: { table: string; rows: Row[] }[];
-  /** A trip only: rows that pointed at it and lost the link (trip_id set to NULL) rather than being deleted. */
-  relink?: { table: string; ids: number[] }[];
+  /** Rows that pointed at it and lost the link (`col`, trip_id unless given, set to NULL) rather than being deleted. */
+  relink?: { table: string; ids: number[]; col?: "event_id" }[];
 };
 
 /** Tables that can be deleted from the app, and how each is described in the bin. */
@@ -38,6 +38,7 @@ const KINDS: Record<string, { noun: string; label: (r: Row) => string; tripCol?:
   trip_idea_items: { noun: "Idea", label: (r) => String(r.text), tripCol: "trip_id" },
   travel_todos: { noun: "To-do", label: (r) => String(r.text), tripCol: "trip_id" },
   estimates: { noun: "Monthly estimate", label: (r) => String(r.category) },
+  trip_documents: { noun: "Document", label: (r) => String(r.name), tripCol: "trip_id" },
   atlas_places: { noun: "Atlas place", label: (r) => String(r.name), tripCol: "trip_id" },
   atlas_memories: {
     noun: "Atlas memory",
@@ -46,7 +47,7 @@ const KINDS: Record<string, { noun: string; label: (r: Row) => string; tripCol?:
 };
 
 /** Rows deleted along with a trip (ON DELETE CASCADE), parents before children. */
-const TRIP_CASCADE = ["trip_events", "trip_days", "trip_bookings", "trip_ideas", "trip_idea_items", "trip_estimated_expenses"];
+const TRIP_CASCADE = ["trip_events", "trip_days", "trip_bookings", "trip_ideas", "trip_idea_items", "trip_estimated_expenses", "trip_documents"];
 /** Rows that keep existing when their trip is deleted, but lose the link (ON DELETE SET NULL). */
 const TRIP_SET_NULL = ["expenses", "travel_todos", "atlas_places"];
 
@@ -73,6 +74,9 @@ async function snapshot(db: Client, table: string, row: Row): Promise<Snapshot> 
     }
   } else if (table === "trip_events") {
     snap.rows.push({ table: "trip_flights", rows: await select(db, "SELECT * FROM trip_flights WHERE event_id = ?", [id]) });
+    // Its documents stay on the trip, unlinked.
+    const docs = await select(db, "SELECT id FROM trip_documents WHERE event_id = ?", [id]);
+    snap.relink = [{ table: "trip_documents", ids: docs.map((r) => Number(r.id)), col: "event_id" }];
   } else if (table === "atlas_places") {
     snap.rows.push({ table: "atlas_memories", rows: await select(db, "SELECT * FROM atlas_memories WHERE place_id = ?", [id]) });
   }
@@ -144,6 +148,7 @@ export async function listBin(): Promise<BinItem[]> {
         [count("trip_days"), "day of stays/notes"],
         [count("trip_idea_items"), "idea"],
         [count("trip_estimated_expenses"), "estimated cost"],
+        [count("trip_documents"), "document"],
         [linked, "linked expense/to-do"],
       ]
         .filter(([n]) => Number(n) > 0)
@@ -190,6 +195,11 @@ export async function restoreFromBin(id: number): Promise<{ ok: true } | { error
     const person = await select(db, "SELECT id FROM people WHERE id = ?", [Number(main.person_id)]);
     if (!person.length) return { error: "The person it belonged to no longer exists" };
   }
+  // A document outlives its event: if that's gone, it comes back on the trip alone.
+  if (table === "trip_documents" && main.event_id != null) {
+    const event = await select(db, "SELECT id FROM trip_events WHERE id = ?", [Number(main.event_id)]);
+    if (!event.length) main.event_id = null;
+  }
   if (table === "atlas_memories" && !(await select(db, "SELECT id FROM atlas_places WHERE id = ?", [Number(main.place_id)])).length) {
     return { error: "Its Atlas place was deleted too — restore the place first" };
   }
@@ -207,10 +217,10 @@ export async function restoreFromBin(id: number): Promise<{ ok: true } | { error
       });
     }
   }
-  for (const { table: t, ids } of snap.relink ?? []) {
+  for (const { table: t, ids, col = "trip_id" } of snap.relink ?? []) {
     for (const rid of ids) {
-      // Only re-link rows that still exist and weren't linked to another trip meanwhile.
-      stmts.push({ sql: `UPDATE ${t} SET trip_id = ? WHERE id = ? AND trip_id IS NULL`, args: [Number(main.id), rid] });
+      // Only re-link rows that still exist and weren't linked to something else meanwhile.
+      stmts.push({ sql: `UPDATE ${t} SET ${col} = ? WHERE id = ? AND ${col} IS NULL`, args: [Number(main.id), rid] });
     }
   }
   stmts.push({ sql: "DELETE FROM trash WHERE id = ?", args: [id] });
@@ -229,9 +239,11 @@ export async function purgeFromBin(id: number): Promise<boolean> {
   const entry = await binEntry(db, id);
   if (!entry) return false;
   await db.execute({ sql: "DELETE FROM trash WHERE id = ?", args: [id] });
-  // Uploaded Atlas photos stay in the Blob store while in the bin (so they can come back); now they go too.
+  // Uploaded files (Atlas photos, trip documents) stay in the Blob store while in the bin (so they can come back); now they go too.
   const snap = JSON.parse(String(entry.data)) as Snapshot;
-  const photos = snap.rows.filter((r) => r.table === "atlas_memories").flatMap((r) => r.rows.map((m) => String(m.blob_path ?? "")));
-  await removePhotos(photos);
+  const files = snap.rows
+    .filter((r) => r.table === "atlas_memories" || r.table === "trip_documents")
+    .flatMap((r) => r.rows.map((m) => String(m.blob_path ?? "")));
+  await removeUploads(files);
   return true;
 }

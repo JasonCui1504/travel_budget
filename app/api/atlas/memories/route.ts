@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { MEMORY_KINDS, placeVisible, removePhotos, storePhoto, uploadsEnabled } from "@/lib/atlas";
+import { MEMORY_KINDS, placeVisible, removeUploads, storePhoto, uploadsEnabled } from "@/lib/atlas";
 import { failure } from "@/lib/crud";
 import { getTravelDb } from "@/lib/db";
 
@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
     });
     return Response.json({ id: Number(rs.rows[0].id) }, { status: 201 });
   } catch (e) {
-    await removePhotos([blobPath]);
+    await removeUploads([blobPath]);
     if (e instanceof Error && /Only JPEG/.test(e.message)) return bad(e.message);
     return failure("POST atlas memory", e);
   }

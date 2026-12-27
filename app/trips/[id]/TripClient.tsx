@@ -9,8 +9,10 @@ import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import type { DayWeather } from "@/lib/weather";
 import type { AtlasPlace } from "@/lib/atlas";
+import type { TripDocument } from "@/lib/documents";
 import EmailItinerary from "./EmailItinerary";
 import TripPhotos from "./TripPhotos";
+import TripDocuments, { EventDocuments } from "./TripDocuments";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
 import { CategorySelect } from "../../CategorySelect";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "../../FlightFields";
@@ -393,6 +395,7 @@ export default function TripClient({
   estimates,
   calendarToken,
   atlas,
+  documents,
 }: {
   trip: Trip;
   events: TripEvent[];
@@ -406,6 +409,8 @@ export default function TripClient({
   calendarToken: string;
   /** This trip's places on the Atlas, for the photos drawer. */
   atlas: AtlasPlace[];
+  /** Uploaded vouchers and the like, some linked to an event. */
+  documents: TripDocument[];
 }) {
   const router = useRouter();
   const phone = usePhone();
@@ -1003,6 +1008,7 @@ export default function TripClient({
           const top = (Math.max(start, from) - from) * row;
           const height = (Math.min(end, to) - Math.max(start, from)) * row;
           const hasLinks = LINKS.some((l) => e[l.key]);
+          const hasDocs = documents.some((x) => x.event_id === e.id);
           const seg = e.seg;
           const lifted = !seg && move?.moved && move.id === e.id;
           // The phone's travel view: ticked-off events keep their colour, a little faded and greyed.
@@ -1072,6 +1078,7 @@ export default function TripClient({
                   <span className="text-[11px] opacity-70">
                     {timeLabel(start)}–{timeLabel(end)}
                     {hasLinks && " · 🔗"}
+                    {hasDocs && " · 📎"}
                   </span>
                   <span>{e.title}</span>
                   {(e.location || e.lat != null) && (
@@ -1081,7 +1088,7 @@ export default function TripClient({
               ) : (
                 // One-hour blocks: time and title share a line so the title isn't cut off.
                 <span className="truncate">
-                  <span className="opacity-70">{timeLabel(start)}{hasLinks && " 🔗"} · </span>
+                  <span className="opacity-70">{timeLabel(start)}{hasLinks && " 🔗"}{hasDocs && " 📎"} · </span>
                   {e.title}
                 </span>
               )}
@@ -1685,6 +1692,7 @@ export default function TripClient({
             ))}
           </div>
           <TripPhotos tripId={trip.id} places={atlas} />
+          <TripDocuments tripId={trip.id} documents={documents} events={events} />
           <button
             onClick={() => setEmailing(true)}
             aria-label="Email itinerary"
@@ -2164,7 +2172,8 @@ export default function TripClient({
                 ))}
               </div>
             )}
-            {!viewing.notes && !viewing.location && !viewing.flights.length && !LINKS.some((l) => viewing[l.key]) && <p className="text-sm text-faint">No details yet.</p>}
+            <EventDocuments tripId={trip.id} eventId={viewing.id} documents={documents} />
+            {!viewing.notes && !viewing.location && !viewing.flights.length && !LINKS.some((l) => viewing[l.key]) && !documents.some((d) => d.event_id === viewing.id) && <p className="text-sm text-faint">No details yet.</p>}
             <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
               {/* Ticking off belongs to the phone's travel view. */}
               {travelling ? (
@@ -2344,6 +2353,11 @@ export default function TripClient({
                 <input type="url" placeholder="https://…" value={draft[l.key]} onChange={(e) => setDraft({ ...draft, [l.key]: e.target.value })} className={`${inputCls} flex-1`} />
               </label>
             ))}
+            {draft.id ? (
+              <EventDocuments tripId={trip.id} eventId={draft.id} documents={documents} />
+            ) : (
+              <p className="text-xs text-faint">📎 Once it&apos;s added, open the event to attach vouchers or documents.</p>
+            )}
             {error && <p className="text-sm text-red-400">{error}</p>}
             <div className="flex items-center gap-2">
               <button disabled={busy} className={btnCls}>

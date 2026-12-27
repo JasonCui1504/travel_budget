@@ -184,6 +184,18 @@ const SCHEMA = [
     taken TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // A trip's documents (vouchers, tickets, confirmations): PDFs and images in
+  // the private Blob store (lib/documents.ts), optionally linked to one event.
+  `CREATE TABLE IF NOT EXISTS trip_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    event_id INTEGER REFERENCES trip_events(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    blob_path TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   // Itinerary emails sent (lib/mail.ts): for the hourly limit and "last sent".
   `CREATE TABLE IF NOT EXISTS itinerary_sends (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
