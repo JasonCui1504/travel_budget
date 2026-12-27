@@ -1,10 +1,17 @@
+import { createHash } from "crypto";
 import { NextRequest } from "next/server";
 import { requireUser } from "@/lib/auth";
+import { listDocuments } from "@/lib/documents";
 import { listTrips } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
-/** The pages worth keeping for offline (app/OfflineCopy.tsx): budget, trip list, and the next few trips. */
+/**
+ * What's worth keeping for offline (app/OfflineCopy.tsx): the budget, the trip
+ * list, the next few trips and those trips' documents. `version` changes when
+ * a document is added, removed, renamed or linked elsewhere, so the copy is
+ * saved again without waiting for the next day.
+ */
 export async function GET(request: NextRequest) {
   const auth = requireUser(request);
   if ("response" in auth) return auth.response;
@@ -14,5 +21,17 @@ export async function GET(request: NextRequest) {
     .filter((t) => t.end_date >= since)
     .sort((a, b) => a.start_date.localeCompare(b.start_date))
     .slice(0, 6);
-  return Response.json({ pages: ["/", "/trips", ...trips.map((t) => `/trips/${t.id}`)] }, { headers: { "Cache-Control": "no-store" } });
+  const documents = (await Promise.all(trips.map((t) => listDocuments(t.id)))).flat();
+  const version = createHash("sha256")
+    .update(JSON.stringify(documents.map((d) => [d.id, d.trip_id, d.event_id, d.name])))
+    .digest("hex")
+    .slice(0, 16);
+  return Response.json(
+    {
+      pages: ["/", "/trips", ...trips.map((t) => `/trips/${t.id}`)],
+      documents: documents.map((d) => `/api/documents/${d.id}`),
+      version,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

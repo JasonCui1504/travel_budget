@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TripDocument } from "@/lib/documents";
 import type { TripEvent } from "@/lib/queries";
 import { api, ghostCls, inputCls } from "../../api";
+import { OFFLINE_SAVED, OFFLINE_STALE, savedDocuments } from "../../offline";
 import { shrink } from "../../shrink";
 import { shortDate } from "../plan";
 
@@ -48,6 +49,7 @@ function AttachButton({ tripId, eventId, label }: { tripId: number; eventId: num
     }
     setProgress("");
     setError(failed.join("\n"));
+    window.dispatchEvent(new Event(OFFLINE_STALE));
     router.refresh();
   }
 
@@ -111,7 +113,7 @@ export function EventDocuments({ tripId, eventId, documents }: { tripId: number;
 }
 
 /** A document in the drawer: open it, rename it, link it to an event or delete it. */
-function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }) {
+function DocumentRow({ doc, events, offline }: { doc: TripDocument; events: TripEvent[]; offline: boolean }) {
   const router = useRouter();
   const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -123,6 +125,7 @@ function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }
     try {
       await api(`documents/${doc.id}`, method, body);
       setName(null);
+      window.dispatchEvent(new Event(OFFLINE_STALE));
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -136,7 +139,10 @@ function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }
       {name == null ? (
         <div className="flex items-start gap-3">
           <DocumentLink doc={doc} className="flex min-w-0 flex-1 gap-2 text-sm text-prose hover:text-accent" />
-          <span className="shrink-0 text-xs leading-5 text-faint">{sizeLabel(doc.size)}</span>
+          <span className="shrink-0 text-xs leading-5 text-faint">
+            {offline && <span title="Saved on this device: opens without a connection">✓ offline · </span>}
+            {sizeLabel(doc.size)}
+          </span>
         </div>
       ) : (
         <form
@@ -187,6 +193,20 @@ function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }
 /** The trip page's 📎 button and its slide-out drawer: every document on the trip, and which event each is for. */
 export default function TripDocuments({ tripId, documents, events }: { tripId: number; documents: TripDocument[]; events: TripEvent[] }) {
   const [open, setOpen] = useState(false);
+  const [offline, setOffline] = useState<Set<number>>(new Set());
+
+  // Which ones are in this device's offline copy, kept current while the drawer is open.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const check = () => savedDocuments(documents.map((d) => d.id)).then((s) => live && setOffline(s));
+    check();
+    window.addEventListener(OFFLINE_SAVED, check);
+    return () => {
+      live = false;
+      window.removeEventListener(OFFLINE_SAVED, check);
+    };
+  }, [open, documents]);
 
   useEffect(() => {
     if (!open) return;
@@ -223,7 +243,7 @@ export default function TripDocuments({ tripId, documents, events }: { tripId: n
             {documents.length > 0 ? (
               <ul className="divide-y divide-line border-y border-line">
                 {documents.map((d) => (
-                  <DocumentRow key={d.id} doc={d} events={events} />
+                  <DocumentRow key={d.id} doc={d} events={events} offline={offline.has(d.id)} />
                 ))}
               </ul>
             ) : (
