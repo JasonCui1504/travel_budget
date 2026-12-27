@@ -132,13 +132,13 @@ export async function storePhoto(file: File): Promise<string> {
   return blob.pathname;
 }
 
-/** Removes uploaded photos from the Blob store (best effort: a leftover file is harmless). */
-export async function removePhotos(paths: string[]): Promise<void> {
+/** Removes uploaded files (Atlas photos, trip documents) from the Blob store (best effort: a leftover file is harmless). */
+export async function removeUploads(paths: string[]): Promise<void> {
   const list = paths.filter(Boolean);
   if (!list.length || !uploadsEnabled()) return;
   try {
     await del(list);
   } catch (e) {
-    console.error("Travel: removing atlas photos failed", e);
+    console.error("Travel: removing uploaded files failed", e);
   }
 }
