@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useSyncExternalStore } from "react";
-import { OFFLINE_META, saveOfflineCopy } from "./offline";
+import { OFFLINE_META, OFFLINE_STALE, saveOfflineCopy } from "./offline";
 
 const never = () => () => {};
 const savedAt = (path: string) => {
@@ -18,15 +18,25 @@ export default function OfflineCopy({ user }: { user: string }) {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator) || !navigator.onLine) return;
     // After the page has settled, so it never slows it down.
-    const t = setTimeout(async () => {
+    const save = async () => {
       try {
         await navigator.serviceWorker.register("/sw.js");
         await saveOfflineCopy(user);
       } catch {
         // No connection or no space: the previous copy stays, and the next visit tries again.
       }
-    }, 3000);
-    return () => clearTimeout(t);
+    };
+    let t = setTimeout(save, 3000);
+    // Documents changed on this page: save again, once a run of changes is over.
+    const again = () => {
+      clearTimeout(t);
+      t = setTimeout(save, 1000);
+    };
+    window.addEventListener(OFFLINE_STALE, again);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener(OFFLINE_STALE, again);
+    };
   }, [user]);
 
   if (!at) return null;

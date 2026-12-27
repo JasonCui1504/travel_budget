@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TripDocument } from "@/lib/documents";
 import type { TripEvent } from "@/lib/queries";
 import { api, ghostCls, inputCls } from "../../api";
+import { FILES_DAYS_BEFORE, OFFLINE_SAVED, OFFLINE_STALE, savedDocuments } from "../../offline";
 import { shrink } from "../../shrink";
 import { shortDate } from "../plan";
 
@@ -15,7 +16,7 @@ const sizeLabel = (n: number) => (n < 1_000_000 ? `${Math.max(1, Math.round(n / 
 
 /** Uploads one file; throws with the reason when it can't. */
 async function upload(file: File, tripId: number, eventId: number | null) {
-  // Images go up untouched (a voucher's QR code should stay crisp) unless they're too big or a format most browsers can't show.
+  // Images go up untouched (a QR code should stay crisp) unless they're too big or a format most browsers can't show.
   const heic = /\.hei[cf]$/i.test(file.name) || /hei[cf]/.test(file.type);
   const send = heic || (file.type.startsWith("image/") && file.size > MAX) ? await shrink(file) : file;
   if (send.size > MAX) throw new Error("too large (4 MB max)");
@@ -48,6 +49,7 @@ function AttachButton({ tripId, eventId, label }: { tripId: number; eventId: num
     }
     setProgress("");
     setError(failed.join("\n"));
+    window.dispatchEvent(new Event(OFFLINE_STALE));
     router.refresh();
   }
 
@@ -105,13 +107,13 @@ export function EventDocuments({ tripId, eventId, documents }: { tripId: number;
             className="flex gap-2 rounded-lg border border-line bg-lift px-3 py-2.5 text-sm text-prose transition-colors hover:border-accent sm:py-1.5"
           />
         ))}
-      <AttachButton tripId={tripId} eventId={eventId} label="Attach a voucher or document" />
+      <AttachButton tripId={tripId} eventId={eventId} label="Attach a PDF or image" />
     </div>
   );
 }
 
 /** A document in the drawer: open it, rename it, link it to an event or delete it. */
-function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }) {
+function DocumentRow({ doc, events, offline }: { doc: TripDocument; events: TripEvent[]; offline: boolean }) {
   const router = useRouter();
   const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -123,6 +125,7 @@ function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }
     try {
       await api(`documents/${doc.id}`, method, body);
       setName(null);
+      window.dispatchEvent(new Event(OFFLINE_STALE));
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -136,7 +139,10 @@ function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }
       {name == null ? (
         <div className="flex items-start gap-3">
           <DocumentLink doc={doc} className="flex min-w-0 flex-1 gap-2 text-sm text-prose hover:text-accent" />
-          <span className="shrink-0 text-xs leading-5 text-faint">{sizeLabel(doc.size)}</span>
+          <span className="shrink-0 text-xs leading-5 text-faint">
+            {offline && <span title="Saved on this device: opens without a connection">✓ offline · </span>}
+            {sizeLabel(doc.size)}
+          </span>
         </div>
       ) : (
         <form
@@ -187,6 +193,20 @@ function DocumentRow({ doc, events }: { doc: TripDocument; events: TripEvent[] }
 /** The trip page's 📎 button and its slide-out drawer: every document on the trip, and which event each is for. */
 export default function TripDocuments({ tripId, documents, events }: { tripId: number; documents: TripDocument[]; events: TripEvent[] }) {
   const [open, setOpen] = useState(false);
+  const [offline, setOffline] = useState<Set<number>>(new Set());
+
+  // Which ones are in this device's offline copy, kept current while the drawer is open.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const check = () => savedDocuments(documents.map((d) => d.id)).then((s) => live && setOffline(s));
+    check();
+    window.addEventListener(OFFLINE_SAVED, check);
+    return () => {
+      live = false;
+      window.removeEventListener(OFFLINE_SAVED, check);
+    };
+  }, [open, documents]);
 
   useEffect(() => {
     if (!open) return;
@@ -200,7 +220,7 @@ export default function TripDocuments({ tripId, documents, events }: { tripId: n
       <button
         onClick={() => setOpen(true)}
         aria-label="Trip documents"
-        title="Vouchers and documents"
+        title="Trip documents"
         className="rounded border border-line px-2.5 py-1 text-sm leading-none text-subtle transition-colors hover:text-prose"
       >
         📎{documents.length > 0 && <span className="ml-1 text-xs tabular-nums">{documents.length}</span>}
@@ -220,15 +240,18 @@ export default function TripDocuments({ tripId, documents, events }: { tripId: n
               </button>
             </div>
             <AttachButton tripId={tripId} eventId={null} label="Upload PDFs or images" />
+            <p className="-mt-2 text-xs text-faint">
+              Saved on this device for offline use from {FILES_DAYS_BEFORE} days before the trip until it ends, when you open the site.
+            </p>
             {documents.length > 0 ? (
               <ul className="divide-y divide-line border-y border-line">
                 {documents.map((d) => (
-                  <DocumentRow key={d.id} doc={d} events={events} />
+                  <DocumentRow key={d.id} doc={d} events={events} offline={offline.has(d.id)} />
                 ))}
               </ul>
             ) : (
               <p className="text-sm text-faint">
-                No documents yet. Upload vouchers, tickets or confirmations here and pick the event each one is for, or attach them from the event itself.
+                No documents yet. Upload any PDF or image here and pick the event it&apos;s for, or attach it from the event itself.
               </p>
             )}
           </aside>
