@@ -18,7 +18,11 @@ export async function GET(request: NextRequest) {
   const today = new Date().toISOString().slice(0, 10);
   const tripId = Number(request.nextUrl.searchParams.get("trip")) || null;
   const db = await getTravelDb();
-  const [trips, pinned] = await Promise.all([listTrips(), db.execute("SELECT lat, lng, trip_id FROM atlas_places")]);
+  // A wishlist pin doesn't mean we've been, so it doesn't rule a town out.
+  const [trips, pinned] = await Promise.all([
+    listTrips(),
+    db.execute("SELECT lat, lng, trip_id FROM atlas_places WHERE trip_id IS NOT NULL OR wishlist = 0"),
+  ]);
   // listTrips leaves out hidden trips, so a hidden trip's id finds nothing.
   const chosen = tripId ? trips.filter((t) => t.id === tripId) : trips.filter((t) => t.start_date <= today);
   try {

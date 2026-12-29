@@ -8,7 +8,7 @@ import { api, btnCls, ghostCls, inputCls } from "../api";
 import { shrink } from "../shrink";
 import { dates, Lightbox, PhotoCaption } from "./Photos";
 import type { PinSuggestion } from "@/lib/atlas-suggestions";
-import WorldMap, { type Pin, type SuggestedPin } from "./WorldMap";
+import WorldMap, { STAR, WISH, type Pin, type PlaceState, type SuggestedPin } from "./WorldMap";
 
 type TripLite = { id: number; name: string; start_date: string; end_date: string };
 type Focus = { lat: number; lng: number; k?: number } | null;
@@ -93,6 +93,12 @@ function useSuggestions(placeCount: number, trip?: number | null) {
   return { list, loading };
 }
 
+/** A place on a trip goes by the trip: planned until it starts, then been. One on no trip is on the wishlist, or somewhere we've been. */
+function stateOf(p: AtlasPlace, today: string): PlaceState {
+  if (p.trip_id != null) return p.trip_start && p.trip_start > today ? "planned" : "been";
+  return p.wishlist ? "wish" : "been";
+}
+
 export default function AtlasClient({
   places,
   trips,
@@ -120,19 +126,20 @@ export default function AtlasClient({
   const [focus, setFocus] = useState<Focus>(start ? { lat: start.lat, lng: start.lng } : null);
   const place = places.find((p) => p.id === selected) ?? null;
 
-  // A place on a trip that hasn't started yet is planned; one on a trip under way or over (or on no trip) is somewhere we've been.
-  const isPlanned = (p: AtlasPlace) => !!p.trip_start && p.trip_start > today;
+  const isPlanned = (p: AtlasPlace) => stateOf(p, today) === "planned";
+  const isWish = (p: AtlasPlace) => stateOf(p, today) === "wish";
   const pins: Pin[] = useMemo(
     () =>
       places.map((p) => {
-        const planned = !!p.trip_start && p.trip_start > today;
+        const state = stateOf(p, today);
         const label = p.trip_name && p.trip_name !== p.name ? `${p.name} · ${p.trip_name}` : p.name;
-        return { id: p.id, lat: p.lat, lng: p.lng, label: planned ? `${label} (planned)` : label, count: p.memories.length, planned };
+        return { id: p.id, lat: p.lat, lng: p.lng, label: state === "planned" ? `${label} (planned)` : state === "wish" ? `${label} (wishlist)` : label, count: p.memories.length, state };
       }),
     [places, today]
   );
   const plannedCount = places.filter(isPlanned).length;
-  const beenPlaces = places.filter((p) => !isPlanned(p));
+  const wishCount = places.filter(isWish).length;
+  const beenPlaces = places.filter((p) => stateOf(p, today) === "been");
   const photoCount = places.reduce((s, p) => s + p.memories.filter((m) => m.kind === "photo").length, 0);
   const pinnedTrips = new Set(places.map((p) => p.trip_id));
 
@@ -164,7 +171,7 @@ export default function AtlasClient({
   // Hide ones pinned since they were worked out (the list refreshes behind).
   // One per trip: a trip that has any pin now is done.
   const suggested = suggestions.list.filter(
-    (s) => !dismissed.includes(s.key) && !places.some((p) => p.trip_id === s.trip_id || (p.trip_id == null && km(p, s) < TOWN_KM))
+    (s) => !dismissed.includes(s.key) && !places.some((p) => p.trip_id === s.trip_id || (p.trip_id == null && !p.wishlist && km(p, s) < TOWN_KM))
   );
   // While pinning a chosen trip, the map shows that trip's suggestions instead.
   const forTrip = !!adding && !!formTrip;
@@ -207,11 +214,12 @@ export default function AtlasClient({
   const byYear = useMemo(() => {
     const groups = new Map<string, AtlasPlace[]>();
     for (const p of places) {
-      const y = p.trip_start && p.trip_start > today ? "Planned" : (p.trip_start?.slice(0, 4) ?? "Other places");
+      const state = stateOf(p, today);
+      const y = state === "planned" ? "Planned" : state === "wish" ? "Wishlist" : (p.trip_start?.slice(0, 4) ?? "Other places");
       groups.set(y, [...(groups.get(y) ?? []), p]);
     }
-    // Planned places first, then by year; places not tied to a trip go last.
-    const rank = (k: string) => (k === "Planned" ? -1 : k === "Other places" ? 1 : 0);
+    // Planned places first, then the wishlist, then by year; places not tied to a trip go last.
+    const rank = (k: string) => (k === "Planned" ? -2 : k === "Wishlist" ? -1 : k === "Other places" ? 1 : 0);
     return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b));
   }, [places, today]);
 
@@ -235,7 +243,8 @@ export default function AtlasClient({
         <h1 className="text-lg font-medium text-prose">Atlas</h1>
         <p className="text-sm text-faint">
           {beenPlaces.length} {beenPlaces.length === 1 ? "place" : "places"}
-          {plannedCount > 0 && <span className="text-[#8ab4f8]"> · {plannedCount} planned</span>} · {photoCount}{" "}
+          {plannedCount > 0 && <span className="text-[#8ab4f8]"> · {plannedCount} planned</span>}
+          {wishCount > 0 && <span style={{ color: WISH }}> · {wishCount} on the wishlist</span>} · {photoCount}{" "}
           {photoCount === 1 ? "photo" : "photos"}
         </p>
         <span className="ml-auto self-center">
@@ -314,7 +323,7 @@ export default function AtlasClient({
         <div className="flex flex-col gap-4">
           {byYear.map(([year, list]) => (
             <section key={year}>
-              <h2 className={`mb-2 text-xs font-medium tracking-wide uppercase ${year === "Planned" ? "text-[#8ab4f8]" : "text-faint"}`}>
+              <h2 className={`mb-2 text-xs font-medium tracking-wide uppercase ${year === "Planned" ? "text-[#8ab4f8]" : year === "Wishlist" ? "text-[#f28bc2]" : "text-faint"}`}>
                 {year === "Planned" ? "Planned trips" : year}
               </h2>
               <ul className="flex flex-col gap-1">
@@ -336,6 +345,10 @@ export default function AtlasClient({
                             <svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden>
                               <circle r={5} fill="none" stroke="#8ab4f8" strokeWidth={2} />
                               <circle r={1.8} fill="#8ab4f8" />
+                            </svg>
+                          ) : isWish(p) ? (
+                            <svg width="16" height="16" viewBox="-7 -7 14 14" aria-hidden>
+                              <path d={STAR} fill={WISH} />
                             </svg>
                           ) : (
                             "◉"
@@ -428,7 +441,7 @@ export default function AtlasClient({
 
       {beenPlaces.length > 0 && (
         <VisitedPlaces
-          groups={byYear.filter(([k]) => k !== "Planned")}
+          groups={byYear.filter(([k]) => k !== "Planned" && k !== "Wishlist")}
           places={beenPlaces}
           onMap={(id) => {
             setAdding(null);
@@ -661,6 +674,31 @@ function TripSelect({ trips, value, onChange }: { trips: TripLite[]; value: numb
   );
 }
 
+/** For a place on no trip: have we been, or do we want to go? */
+function WishChoice({ value, onChange }: { value: boolean; onChange: (wish: boolean) => void }) {
+  return (
+    <div className="flex gap-1.5" role="group" aria-label="Been there or wishlist">
+      {[false, true].map((wish) => (
+        <button
+          key={String(wish)}
+          type="button"
+          aria-pressed={value === wish}
+          onClick={() => onChange(wish)}
+          className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+            value !== wish
+              ? "border-line text-faint hover:text-prose"
+              : wish
+                ? "border-[#f28bc2] bg-[#f28bc2]/15 text-[#f28bc2]"
+                : "border-[#7fd3a0] bg-[#7fd3a0]/15 text-[#7fd3a0]"
+          }`}
+        >
+          {wish ? "★ Want to go" : "● Been there"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AddPlace({
   trips,
   initial,
@@ -686,6 +724,7 @@ function AddPlace({
 }) {
   const [name, setName] = useState(initial.name);
   const [tripId, setTripId] = useState(initial.tripId);
+  const [wish, setWish] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -709,7 +748,7 @@ function AddPlace({
     setBusy(true);
     setError("");
     try {
-      const { id } = await api<{ id: number }>("atlas/places", "POST", { name, lat: draft.lat, lng: draft.lng, trip_id: tripId, notes });
+      const { id } = await api<{ id: number }>("atlas/places", "POST", { name, lat: draft.lat, lng: draft.lng, trip_id: tripId, notes, wishlist: wish && tripId == null });
       onDone(id);
     } catch (err) {
       setError((err as Error).message);
@@ -728,6 +767,7 @@ function AddPlace({
           onTrip(id);
         }}
       />
+      {tripId == null && <WishChoice value={wish} onChange={setWish} />}
       {tripId != null && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs text-faint">
@@ -767,7 +807,7 @@ function AddPlace({
             Pin at {draft.lat.toFixed(2)}°, {draft.lng.toFixed(2)}° — click the map again to move it.
           </>
         ) : (
-          <>Click on the map where you went (zoom in for precision).</>
+          <>Click the map to drop the pin (zoom in for precision).</>
         )}
       </p>
       <PlaceSearch
@@ -808,6 +848,7 @@ function PlacePanel({ place, trips, uploads, onClose }: { place: AtlasPlace; tri
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(place.name);
   const [tripId, setTripId] = useState(place.trip_id);
+  const [wish, setWish] = useState(place.wishlist);
   const [notes, setNotes] = useState(place.notes);
   const [error, setError] = useState("");
   const [viewing, setViewing] = useState<number | null>(null);
@@ -832,13 +873,14 @@ function PlacePanel({ place, trips, uploads, onClose }: { place: AtlasPlace; tri
           onSubmit={(e) => {
             e.preventDefault();
             run(async () => {
-              await api(`atlas/places/${place.id}`, "PUT", { name, trip_id: tripId, notes });
+              await api(`atlas/places/${place.id}`, "PUT", { name, trip_id: tripId, notes, wishlist: wish });
               setEditing(false);
             });
           }}
         >
           <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} required />
           <TripSelect trips={trips} value={tripId} onChange={setTripId} />
+          {tripId == null && <WishChoice value={wish} onChange={setWish} />}
           <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes" rows={3} className={inputCls} />
           <div className="flex items-center gap-3">
             <button className={btnCls}>Save</button>
@@ -868,6 +910,22 @@ function PlacePanel({ place, trips, uploads, onClose }: { place: AtlasPlace; tri
               <Link href={`/trips/${place.trip_id}`} className="text-xs text-accent hover:text-prose">
                 {place.trip_name} · {dates(place.trip_start, place.trip_end)} →
               </Link>
+            )}
+            {place.trip_id == null && place.wishlist && (
+              <p className="flex flex-wrap items-center gap-x-3 text-xs">
+                <span style={{ color: WISH }}>★ On the wishlist</span>
+                <button
+                  className="text-accent hover:text-prose"
+                  onClick={() =>
+                    run(async () => {
+                      await api(`atlas/places/${place.id}`, "PUT", { wishlist: false });
+                      setWish(false);
+                    })
+                  }
+                >
+                  We&apos;ve been — mark visited
+                </button>
+              </p>
             )}
             {place.notes && <p className="mt-2 text-sm whitespace-pre-wrap text-subtle">{place.notes}</p>}
           </div>

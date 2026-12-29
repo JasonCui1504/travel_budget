@@ -31,6 +31,8 @@ export type AtlasPlace = {
   trip_start: string | null;
   trip_end: string | null;
   notes: string;
+  /** Somewhere we'd like to go. Only counts while the place is on no trip: a trip decides planned or been. */
+  wishlist: boolean;
   memories: AtlasMemory[];
 };
 
@@ -76,6 +78,7 @@ export async function listAtlas(): Promise<AtlasPlace[]> {
     trip_start: r.trip_start == null ? null : String(r.trip_start),
     trip_end: r.trip_end == null ? null : String(r.trip_end),
     notes: String(r.notes ?? ""),
+    wishlist: Number(r.wishlist) === 1,
     memories: byPlace.get(Number(r.id)) ?? [],
   }));
 }

@@ -63,19 +63,26 @@ function loadUs() {
   return usMap;
 }
 
+export type PlaceState = "been" | "planned" | "wish";
+/** Which one colours a country holding several: the highest. */
+const RANK: Record<PlaceState, number> = { been: 2, planned: 1, wish: 0 };
+
 export type Pin = {
   id: number;
   lat: number;
   lng: number;
   label: string;
   count: number;
-  /** On a trip that hasn't started yet: drawn as a blue ring, not a green dot. */
-  planned?: boolean;
+  /** Been there: a green dot. Planned (on a trip that hasn't started): a blue ring. On the wishlist: a pink star. */
+  state: PlaceState;
 };
 
-/** Colours for places we've been (green) and places only planned (blue). */
+/** Colours for places we've been (green), places planned (blue) and places we'd like to go (pink). */
 const BEEN = "#7fd3a0";
 const PLANNED = "#8ab4f8";
+export const WISH = "#f28bc2";
+/** A five-pointed star around 0,0, for wishlist pins. */
+export const STAR = "M0-6.4 1.9-2.6 6.1-2 3 1 3.8 5.2 0 3.2-3.8 5.2-3 1-6.1-2-1.9-2.6Z";
 /** A pin we think belongs on the map but isn't saved: drawn hollow, click to add it. */
 export type SuggestedPin = { key: string; lat: number; lng: number; label: string };
 type View = { x: number; y: number; k: number };
@@ -151,14 +158,14 @@ function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
 }
 
 /**
- * Areas we've been to more than once: places we've been (not planned ones)
+ * Areas we've been to more than once: places we've been (not planned or wishlist ones)
  * grouped within AREA_KM, each with how many places it holds. Also how many
  * places share each pin's area, for its label.
  */
 function hotspots(pins: Pin[]) {
   const areas: { lat: number; lng: number; seed: Pin; ids: number[] }[] = [];
   for (const p of pins) {
-    if (p.planned) continue;
+    if (p.state !== "been") continue;
     const a = areas.find((x) => km(x.seed, p) < AREA_KM);
     if (a) {
       a.lat = (a.lat * a.ids.length + p.lat) / (a.ids.length + 1);
@@ -195,7 +202,7 @@ function HeatGradients() {
 /** What the pins mean. */
 function Legend() {
   return (
-    <div className="ml-auto flex items-center gap-3 text-[11px] text-faint">
+    <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
       <span className="flex items-center gap-1.5">
         <svg width="12" height="12" viewBox="-6 -6 12 12" aria-hidden>
           <circle r={4.2} fill={BEEN} stroke="#0a0e0d" strokeWidth={1.5} />
@@ -208,6 +215,12 @@ function Legend() {
           <circle r={1.5} fill={PLANNED} />
         </svg>
         Planned
+      </span>
+      <span className="flex items-center gap-1.5">
+        <svg width="12" height="12" viewBox="-7 -7 14 14" aria-hidden>
+          <path d={STAR} fill={WISH} />
+        </svg>
+        Wishlist
       </span>
       <span className="flex items-center gap-1.5">
         <svg width="12" height="12" viewBox="-6 -6 12 12" aria-hidden>
@@ -265,8 +278,8 @@ export default function WorldMap({
   const [view, setView] = useState<View>(HOME);
   const [hover, setHover] = useState<number | null>(null);
   const [hoverSuggest, setHoverSuggest] = useState<string | null>(null);
-  /** Countries holding a pin: "been" wins over "planned" when a country has both. */
-  const [visited, setVisited] = useState<Map<string, "been" | "planned">>(new Map());
+  /** Countries holding a pin: "been" wins over "planned", and both over "wish". */
+  const [visited, setVisited] = useState<Map<string, PlaceState>>(new Map());
   // Flights between views are animated frame by frame (not with a CSS
   // transition), so the names and pins are always drawn for where the map is
   // right now, not where it's heading.
@@ -335,7 +348,7 @@ export default function WorldMap({
 
   // Which countries (or states) hold a pin: point-in-shape on the drawn paths themselves.
   useEffect(() => {
-    const lit = new Map<string, "been" | "planned">();
+    const lit = new Map<string, PlaceState>();
     // A coastal city can sit just off the simplified coastline, so also try a few points around it.
     const around = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)])];
     for (const p of pins) {
@@ -356,8 +369,8 @@ export default function WorldMap({
         if (found) break;
       }
       if (!found) continue;
-      if (!p.planned) lit.set(found, "been");
-      else if (!lit.has(found)) lit.set(found, "planned");
+      const had = lit.get(found);
+      if (!had || RANK[p.state] > RANK[had]) lit.set(found, p.state);
     }
     // Reads the drawn shapes, so it can only run after they're in the DOM.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -506,7 +519,7 @@ export default function WorldMap({
     return xy && [view.x + xy[0] * view.k, view.y + xy[1] * view.k];
   };
   const labels = useMemo(() => {
-    const out: { key: string; text: string; x: number; y: number; continent?: boolean; lit?: "been" | "planned" }[] = [];
+    const out: { key: string; text: string; x: number; y: number; continent?: boolean; lit?: PlaceState }[] = [];
     if (map.kind === "world" && view.k < 1.7) {
       for (const c of CONTINENTS) {
         const [px, py] = map.project(c.lat, c.lng) ?? [0, 0];
@@ -621,7 +634,7 @@ export default function WorldMap({
           {map.shapes.map((c) => {
             const state = visited.get(c.id);
             const lit = !!state;
-            const fill = state === "been" ? "#2f6247" : state === "planned" ? "#263a4c" : "#25342c";
+            const fill = state === "been" ? "#2f6247" : state === "planned" ? "#263a4c" : state === "wish" ? "#46293c" : "#25342c";
             return (
               <path
                 key={`${map.kind}-${c.id}`}
@@ -632,7 +645,7 @@ export default function WorldMap({
                 d={c.d}
                 fill={fill}
                 // States get the solid, even borders of a classic US map; countries a lighter line.
-                stroke={map.kind === "us" ? "#7d978a" : state === "been" ? "#5aa27a" : state === "planned" ? "#5b82ad" : "#3e5147"}
+                stroke={map.kind === "us" ? "#7d978a" : state === "been" ? "#5aa27a" : state === "planned" ? "#5b82ad" : state === "wish" ? "#a8688c" : "#3e5147"}
                 // (The state lines keep the same thickness on screen at any size: ~1.3px.)
                 strokeWidth={(map.kind === "us" ? 1.3 * u : lit ? 0.8 : 0.55) / view.k}
                 strokeLinejoin="round"
@@ -668,7 +681,7 @@ export default function WorldMap({
               fontSize={l.continent ? 10.5 : 10}
               letterSpacing={l.continent ? "0.18em" : undefined}
               fontWeight={l.continent ? 600 : 400}
-              fill={l.continent ? "#6f8f7f" : l.lit === "been" ? "#c9e6d3" : l.lit === "planned" ? "#c8daf5" : "#94ab9f"}
+              fill={l.continent ? "#6f8f7f" : l.lit === "been" ? "#c9e6d3" : l.lit === "planned" ? "#c8daf5" : l.lit === "wish" ? "#f6cfe4" : "#94ab9f"}
               stroke="#0d1a1a"
               strokeWidth={3}
               strokeLinejoin="round"
@@ -726,7 +739,12 @@ export default function WorldMap({
                 onPointerLeave={() => setHover((h) => (h === p.id ? null : h))}
               >
                 <circle r={9} fill="transparent" />
-                {p.planned ? (
+                {p.state === "wish" ? (
+                  <>
+                    {hot && <circle r={13} fill={WISH} opacity={0.18} />}
+                    <path d={STAR} transform={hot ? "scale(1.25)" : undefined} fill={on ? "#ffe6f3" : WISH} stroke="#0a0e0d" strokeWidth={1.5} strokeLinejoin="round" paintOrder="stroke" />
+                  </>
+                ) : p.state === "planned" ? (
                   // Planned: an open blue ring with a dot, no glow — not been there yet.
                   <>
                     {hot && <circle r={13} fill={PLANNED} opacity={0.15} />}
@@ -808,7 +826,7 @@ export default function WorldMap({
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#f0c674] opacity-60" />
             <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#f0c674]" />
           </span>
-          {draft ? "Pin dropped — click again to move it" : "Click the map where you went"}
+          {draft ? "Pin dropped — click again to move it" : "Click the map to drop the pin"}
         </div>
       )}
       </div>
