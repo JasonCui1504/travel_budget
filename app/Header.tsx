@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { stopAlerts } from "./alerts";
 import { api } from "./api";
 import { clearOfflineCopy } from "./offline";
 import OfflineCopy from "./OfflineCopy";
@@ -17,6 +18,7 @@ export default function Header({ user }: { user: string }) {
   const path = usePathname();
   async function signOut() {
     await clearOfflineCopy();
+    await stopAlerts();
     await api("auth", "DELETE");
     window.location.href = "/login";
   }

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { Planning, Trip } from "@/lib/queries";
 import { api, btnCls, inputCls, usd } from "../api";
-import { Countdown, Deadlines, ToBook } from "./Planner";
+import { Countdown, Deadlines, ToDos } from "./Planner";
 import TripsCalendar from "./TripsCalendar";
 
 // Leaflet needs the browser, so the map loads client-side only.
@@ -58,7 +58,7 @@ export default function TripsClient({ trips, today, planning }: { trips: Row[]; 
       <Countdown trips={trips} starts={planning.starts} today={today} />
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <ToBook groups={planning.toBook} todos={planning.todos} />
+        <ToDos groups={planning.toBook} todos={planning.todos} />
         <Deadlines items={planning.deadlines} today={today} />
       </div>
 

@@ -44,7 +44,7 @@ export type Trip = {
   /** Hidden from everyone until it's unhidden with the secret word (see /admin). */
   hidden: boolean;
 };
-/** A to-do from the budget page, with an optional cost estimate and trip. */
+/** A to-do from the budget page (or, when urgent, a trip page), with an optional cost estimate and trip. */
 export type Todo = {
   id: number;
   text: string;
@@ -52,6 +52,8 @@ export type Todo = {
   trip_id: number | null;
   trip_name: string;
   done: boolean;
+  /** Added in a trip page's "Urgent to-dos"; listed first on the Trips page. */
+  urgent: boolean;
 };
 export type TripEvent = {
   id: number;
@@ -548,7 +550,7 @@ export type Planning = {
   }[];
   /** When each trip starts, for the countdown (see tripStarts). */
   starts: Record<number, TripStart>;
-  /** Open to-dos from the budget page. */
+  /** Open to-dos: urgent ones from trip pages and the budget page's list. */
   todos: Todo[];
 };
 
@@ -567,6 +569,7 @@ export async function listTodos(): Promise<Todo[]> {
     trip_id: r.trip_id == null ? null : num(r.trip_id),
     trip_name: str(r.trip_name),
     done: num(r.done) === 1,
+    urgent: num(r.urgent) === 1,
   }));
 }
 

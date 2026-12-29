@@ -128,3 +128,12 @@ export function calendarToken(tripId: number): string {
 export function validCalendarToken(tripId: number, token: string | null): boolean {
   return !!token && !!secret() && /^[0-9a-f]{32}$/.test(token) && safeEqual(calendarToken(tripId), token);
 }
+
+/** Whether a request comes from one of our schedulers: "Authorization: Bearer <CRON_SECRET>". */
+export function fromCron(request: NextRequest): boolean {
+  const cron = process.env.CRON_SECRET;
+  if (!cron) return false;
+  const got = Buffer.from(request.headers.get("authorization") ?? "");
+  const want = Buffer.from(`Bearer ${cron}`);
+  return got.length === want.length && timingSafeEqual(got, want);
+}

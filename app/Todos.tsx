@@ -98,6 +98,7 @@ export default function Todos({ todos, trips, leftForYear }: { todos: Todo[]; tr
         />
         <span className={`min-w-0 flex-1 ${t.done ? "text-faint line-through" : "text-prose"}`}>
           {t.text}
+          {t.urgent && !t.done && <span className="ml-1.5 rounded bg-[#e6676726] px-1.5 py-0.5 text-xs text-[#e66767]">urgent</span>}
           {t.trip_name && <span className="ml-1.5 rounded bg-lift px-1.5 py-0.5 text-xs text-subtle no-underline">{t.trip_name}</span>}
         </span>
         <span className={`shrink-0 tabular-nums ${t.cost == null ? "text-xs text-faint" : t.done ? "text-faint" : "text-prose"}`}>
@@ -168,7 +169,7 @@ export default function Todos({ todos, trips, leftForYear }: { todos: Todo[]; tr
       </form>
 
       {open.length === 0 ? (
-        <p className="text-sm text-faint">Nothing to do. Open to-dos also show on the Trips page under “Still to book”.</p>
+        <p className="text-sm text-faint">Nothing to do. Open to-dos also show on the Trips page under “TO DOs”.</p>
       ) : (
         <ul>{open.map(row)}</ul>
       )}
