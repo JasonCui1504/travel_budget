@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFlight } from "@/lib/flight";
 import type { EventStatus } from "@/lib/db";
-import type { EstimatedExpense, Expense, Person, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
+import type { EstimatedExpense, Expense, Person, Todo, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
 import type { DayWeather } from "@/lib/weather";
 import type { AtlasPlace } from "@/lib/atlas";
 import type { TripDocument } from "@/lib/documents";
@@ -36,7 +36,9 @@ import EstimatedExpenses from "./EstimatedExpenses";
 import ExpenseEditor from "./ExpenseEditor";
 import { Amount, CreditToggle, signedAmount } from "../../CreditToggle";
 import { coordsFrom, coordsLabel, looksLikePin } from "@/lib/coords";
+import TripAlerts from "./TripAlerts";
 import TripDoc from "./TripDoc";
+import UrgentTodos from "./UrgentTodos";
 import { AMBER, clock, deadline, loggedDay, RED, shortDate, shortMonth, STATUS, timeLabel, tzLabel, weatherLook } from "../plan";
 
 // Leaflet needs the browser, so the map loads client-side only.
@@ -396,6 +398,7 @@ export default function TripClient({
   calendarToken,
   atlas,
   documents,
+  urgent,
 }: {
   trip: Trip;
   events: TripEvent[];
@@ -411,6 +414,8 @@ export default function TripClient({
   atlas: AtlasPlace[];
   /** Uploaded PDFs and images, some linked to an event. */
   documents: TripDocument[];
+  /** This trip's urgent to-dos, done ones included. */
+  urgent: Todo[];
 }) {
   const router = useRouter();
   const phone = usePhone();
@@ -1716,6 +1721,9 @@ export default function TripClient({
         </div>
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
+
+      {phone && !trip.done && addDays(trip.end_date, 1) >= today && <TripAlerts />}
+      <UrgentTodos todos={urgent} tripId={trip.id} busy={busy} run={run} />
 
       {/* Legend */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-faint">

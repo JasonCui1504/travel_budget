@@ -4,4 +4,5 @@ export const TODO_FIELDS = [
   { name: "cost", type: "number", nullable: true },
   { name: "trip_id", type: "number", nullable: true },
   { name: "done", type: "bool" },
+  { name: "urgent", type: "bool" },
 ] as const;

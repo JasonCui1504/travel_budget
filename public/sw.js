@@ -1,5 +1,6 @@
-// Offline copies only: with a connection everything comes from the network as
+// Offline copies: with a connection everything comes from the network as
 // usual. The copies are written once a day by app/OfflineCopy.tsx.
+// Trip alerts: shows the notifications sent by lib/alerts.ts (at the end).
 const CACHE = "travel-offline";
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -24,4 +25,20 @@ self.addEventListener("fetch", (e) => {
     // The page's scripts, styles and fonts: file names change with their content, so a saved one is never stale.
     e.respondWith(saved(url.pathname).then((r) => r ?? fetch(e.request)));
   }
+});
+
+self.addEventListener("push", (e) => {
+  const { title, body, url } = e.data.json();
+  e.waitUntil(self.registration.showNotification(title, { body, icon: "/icon-192.png", data: { url } }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data.url, location.origin).href;
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((open) => {
+      const there = open.find((c) => c.url.split(/[?#]/)[0] === url);
+      return there ? there.focus() : self.clients.openWindow(url);
+    })
+  );
 });

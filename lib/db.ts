@@ -159,7 +159,32 @@ const SCHEMA = [
     cost REAL,
     trip_id INTEGER REFERENCES trips(id) ON DELETE SET NULL,
     done INTEGER NOT NULL DEFAULT 0,
+    urgent INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // App-wide settings: the key pair that signs phone alerts (lib/alerts.ts).
+  `CREATE TABLE IF NOT EXISTS travel_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // Phones with trip alerts switched on: each one's push address and keys.
+  // tz is the phone's own zone, for trips without one.
+  `CREATE TABLE IF NOT EXISTS alert_devices (
+    endpoint TEXT PRIMARY KEY,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    username TEXT NOT NULL,
+    tz TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  // Alerts already sent, so each goes to a phone once. The key holds the start
+  // time: a moved event alerts again.
+  `CREATE TABLE IF NOT EXISTS alert_sends (
+    endpoint TEXT NOT NULL REFERENCES alert_devices(endpoint) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (endpoint, key)
   )`,
   // The Atlas page: places we've been, pinned on the world map. trip_id
   // optionally ties a place to a trip; lat/lng are where the pin sits.
@@ -257,6 +282,11 @@ async function migrate(client: Client): Promise<void> {
   if (!haveExp.has("flight_from")) await client.execute("ALTER TABLE expenses ADD COLUMN flight_from TEXT NOT NULL DEFAULT ''");
   if (!haveExp.has("flight_to")) await client.execute("ALTER TABLE expenses ADD COLUMN flight_to TEXT NOT NULL DEFAULT ''");
   if (!haveExp.has("round_trip")) await client.execute("ALTER TABLE expenses ADD COLUMN round_trip INTEGER");
+  // 1 = added in a trip page's "Urgent to-dos".
+  const todoCols = await client.execute("PRAGMA table_info(travel_todos)");
+  if (!todoCols.rows.some((r) => String(r.name) === "urgent")) {
+    await client.execute("ALTER TABLE travel_todos ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0");
+  }
   const tripCols = await client.execute("PRAGMA table_info(trips)");
   const haveTrip = new Set(tripCols.rows.map((r) => String(r.name)));
   if (!haveTrip.has("view_start_hour")) await client.execute("ALTER TABLE trips ADD COLUMN view_start_hour INTEGER");

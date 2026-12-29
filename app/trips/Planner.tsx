@@ -81,12 +81,14 @@ export function Countdown({ trips, starts: tripStarts, today }: { trips: Trip[];
   );
 }
 
-/** Everything still unbooked on upcoming trips, grouped by trip, plus the budget page's open to-dos. */
-export function ToBook({ groups, todos }: { groups: Planning["toBook"]; todos: Planning["todos"] }) {
+/** Open to-dos (trip pages' urgent ones first, then the budget page's), and everything still unbooked on upcoming trips, grouped by trip. */
+export function ToDos({ groups, todos }: { groups: Planning["toBook"]; todos: Planning["todos"] }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const total = groups.reduce((s, g) => s + g.items.length, 0) + todos.length;
-  const estimated = todos.reduce((s, t) => s + (t.cost ?? 0), 0);
+  const urgent = todos.filter((t) => t.urgent);
+  const other = todos.filter((t) => !t.urgent);
+  const estimated = other.reduce((s, t) => s + (t.cost ?? 0), 0);
   async function finish(id: number) {
     setBusy(true);
     try {
@@ -96,44 +98,56 @@ export function ToBook({ groups, todos }: { groups: Planning["toBook"]; todos: P
       setBusy(false);
     }
   }
+  const todoRow = (t: Planning["todos"][number]) => (
+    <li key={t.id} className="flex items-baseline gap-2 text-sm">
+      <input
+        type="checkbox"
+        checked={false}
+        disabled={busy}
+        onChange={() => finish(t.id)}
+        className="translate-y-0.5"
+        aria-label={`Mark “${t.text}” done`}
+      />
+      <div className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-2">
+        <span className="block truncate text-prose sm:min-w-0">{t.text}</span>
+        <span className="block text-xs text-faint sm:ml-auto sm:shrink-0">
+          {t.trip_id != null && (
+            <Link href={`/trips/${t.trip_id}`} className="hover:text-prose">
+              {t.trip_name}
+            </Link>
+          )}
+          {/* Urgent ones are added without a cost, so a missing one isn't worth a mention. */}
+          {(t.cost != null || !t.urgent) && `${t.trip_id != null ? " · " : ""}${t.cost == null ? "no estimate" : `~${usd(t.cost)}`}`}
+        </span>
+      </div>
+    </li>
+  );
   return (
     <section className="rounded-lg border border-line bg-surface p-4">
       <div className="mb-3 flex items-baseline justify-between">
-        <h2 className="text-sm font-medium text-subtle">Still to book</h2>
+        <h2 className="text-sm font-medium text-subtle">TO DOs</h2>
         {total > 0 && <span className="rounded-full bg-[#e0a63a26] px-2 py-0.5 text-xs text-[#e0a63a]">{total}</span>}
       </div>
       {total === 0 ? (
         <p className="text-sm text-faint">
-          All booked. Events marked “Not booked”, unconfirmed stays and rental cars, and to-dos from the Budget page show up here.
+          Nothing to do. Urgent to-dos from a trip&apos;s page, events marked “Not booked”, unconfirmed stays and rental cars, and to-dos from the Budget page show up here.
         </p>
       ) : (
         <div className="flex flex-col gap-3">
-          {todos.length > 0 && (
+          {urgent.length > 0 && (
+            <div className="rounded-md border border-[#e66767]/40 bg-[#e66767]/10 px-3 py-2">
+              <p className="text-xs uppercase tracking-wide text-[#e66767]">Urgent</p>
+              <ul className="mt-1 flex flex-col gap-1">{urgent.map(todoRow)}</ul>
+            </div>
+          )}
+          {other.length > 0 && (
             <div>
               <Link href="/" className="flex items-baseline justify-between text-xs uppercase tracking-wide text-faint hover:text-prose">
-                <span>To do →</span>
+                <span>From the budget page →</span>
                 {estimated > 0 && <span className="normal-case tracking-normal tabular-nums">est. {usd(estimated, 0)}</span>}
               </Link>
               <ul className="mt-1 flex flex-col gap-1">
-                {todos.map((t) => (
-                  <li key={t.id} className="flex items-baseline gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={false}
-                      disabled={busy}
-                      onChange={() => finish(t.id)}
-                      className="translate-y-0.5"
-                      aria-label={`Mark “${t.text}” done`}
-                    />
-                    <div className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-2">
-                      <span className="block truncate text-prose sm:min-w-0">{t.text}</span>
-                      <span className="block text-xs text-faint sm:ml-auto sm:shrink-0">
-                        {t.trip_name && `${t.trip_name} · `}
-                        {t.cost == null ? "no estimate" : `~${usd(t.cost)}`}
-                      </span>
-                    </div>
-                  </li>
-                ))}
+                {other.map(todoRow)}
               </ul>
             </div>
           )}
