@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Todo } from "@/lib/queries";
 import { api, btnCls, ghostCls, inputCls } from "../../api";
 
-/** The trip's urgent to-dos, above its calendar. Open ones also head the Trips page's "TO DOs" and are in the budget page's list. */
+/** The trip's urgent to-dos, above its calendar. Open ones are also under this trip in the Trips page's "TO DOs" and are in the budget page's list. */
 export default function UrgentTodos({
   todos,
   tripId,

@@ -58,7 +58,7 @@ export default function TripsClient({ trips, today, planning }: { trips: Row[]; 
       <Countdown trips={trips} starts={planning.starts} today={today} />
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <ToDos groups={planning.toBook} todos={planning.todos} />
+        <ToDos groups={planning.toBook} todos={planning.todos} trips={trips} />
         <Deadlines items={planning.deadlines} today={today} />
       </div>
 
