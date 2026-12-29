@@ -52,7 +52,7 @@ export type Todo = {
   trip_id: number | null;
   trip_name: string;
   done: boolean;
-  /** Added in a trip page's "Urgent to-dos"; listed first on the Trips page. */
+  /** Added in a trip page's "Urgent to-dos"; boxed under its trip on the Trips page. */
   urgent: boolean;
 };
 export type TripEvent = {
