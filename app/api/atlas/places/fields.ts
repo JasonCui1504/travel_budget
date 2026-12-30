@@ -20,5 +20,6 @@ export function placeFields(body: Record<string, unknown>, partial: boolean): Re
     else return "trip_id must be a trip's id";
   }
   if (!partial || "notes" in body) out.notes = String(body.notes ?? "").trim().slice(0, 5000);
+  if (!partial || "wishlist" in body) out.wishlist = body.wishlist ? 1 : 0;
   return out;
 }

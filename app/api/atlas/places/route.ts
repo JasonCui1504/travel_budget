@@ -5,7 +5,7 @@ import { getTravelDb } from "@/lib/db";
 import { tripVisible } from "@/lib/queries";
 import { placeFields } from "./fields";
 
-/** Pins a new place on the Atlas map: { name, lat, lng, trip_id?, notes? }. */
+/** Pins a new place on the Atlas map: { name, lat, lng, trip_id?, notes?, wishlist? }. */
 export async function POST(request: NextRequest) {
   const auth = requireUser(request);
   if ("response" in auth) return auth.response;
@@ -17,8 +17,8 @@ export async function POST(request: NextRequest) {
   try {
     const db = await getTravelDb();
     const rs = await db.execute({
-      sql: "INSERT INTO atlas_places (name, lat, lng, trip_id, notes) VALUES (?, ?, ?, ?, ?) RETURNING id",
-      args: [f.name, f.lat, f.lng, f.trip_id, f.notes],
+      sql: "INSERT INTO atlas_places (name, lat, lng, trip_id, notes, wishlist) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+      args: [f.name, f.lat, f.lng, f.trip_id, f.notes, f.wishlist],
     });
     return Response.json({ id: Number(rs.rows[0].id) }, { status: 201 });
   } catch (e) {

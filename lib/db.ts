@@ -195,6 +195,7 @@ const SCHEMA = [
     lng REAL NOT NULL,
     trip_id INTEGER REFERENCES trips(id) ON DELETE SET NULL,
     notes TEXT NOT NULL DEFAULT '',
+    wishlist INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   // Keepsakes on a place: kind 'photo' (uploaded to Vercel Blob, private —
@@ -286,6 +287,10 @@ async function migrate(client: Client): Promise<void> {
   const todoCols = await client.execute("PRAGMA table_info(travel_todos)");
   if (!todoCols.rows.some((r) => String(r.name) === "urgent")) {
     await client.execute("ALTER TABLE travel_todos ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0");
+  }
+  const placeCols = await client.execute("PRAGMA table_info(atlas_places)");
+  if (!placeCols.rows.some((r) => String(r.name) === "wishlist")) {
+    await client.execute("ALTER TABLE atlas_places ADD COLUMN wishlist INTEGER NOT NULL DEFAULT 0");
   }
   const tripCols = await client.execute("PRAGMA table_info(trips)");
   const haveTrip = new Set(tripCols.rows.map((r) => String(r.name)));
