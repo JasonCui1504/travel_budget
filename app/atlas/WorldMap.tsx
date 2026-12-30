@@ -7,12 +7,15 @@ import world from "@/lib/world.json";
 // A hand-drawn-style world map in SVG (Natural Earth countries, pre-projected
 // by scripts/build-world.mjs): no tiles, no map service. Drag to pan, scroll or
 // pinch to zoom. Countries with a pin are lit up: green where we've been,
-// blue where a trip is only planned so far. The "United States" view swaps in a
-// map of the states (scripts/build-us.mjs, loaded when first opened) and lights
-// up states instead.
+// blue where a trip is only planned so far. The United States is drawn as its
+// states, which light up one by one. The "United States" view swaps in a bigger
+// map of just the states (scripts/build-us.mjs, loaded when first opened).
 
 /** A country (world map) or state (US map), drawn in map units. */
 type Shape = { id: string; name: string; d: string; lx: number; ly: number; a: number; abbr?: string };
+
+/** The United States on the world map: drawn plain under its states, filling the lakes and any gaps along the borders. */
+const USA = "United States of America";
 /** One of the two maps: its canvas, projection and shapes. */
 type MapData = {
   kind: "world" | "us";
@@ -49,7 +52,7 @@ function makeMap(
 }
 
 const WORLD = makeMap("world", world, geoNaturalEarth1(), {
-  shapes: world.countries,
+  shapes: [...world.countries, ...world.states],
   sphere: world.sphere,
   graticule: world.graticule,
 });
@@ -90,6 +93,19 @@ export type MapFocus = { lat: number; lng: number; k?: number; exact?: boolean }
 type View = { x: number; y: number; k: number };
 
 const MAX_K = 40;
+/** The world map zooms in further over the US, where there are states to see (Rhode Island is tiny). */
+const MAX_K_US = 160;
+/** Roughly the US, coasts included: [west, south, east, north] of the lower 48, Alaska and Hawaii. */
+const US_BOXES = [
+  [-125.5, 24, -66, 49.5],
+  [-180, 51, -129.5, 72],
+  [-161, 18, -154, 23],
+];
+/** How far one can zoom in at a point (in map units). */
+function maxZoom(map: MapData, x: number, y: number) {
+  const ll = map.kind === "world" ? map.invert(x, y) : null;
+  return ll && US_BOXES.some(([w, s, e, n]) => ll.lng >= w && ll.lng <= e && ll.lat >= s && ll.lat <= n) ? MAX_K_US : MAX_K;
+}
 
 /** Quick views: [west, south, east, north] in degrees, or the US map. */
 const REGIONS: { id: string; label: string; box: [number, number, number, number] | null }[] = [
@@ -115,7 +131,7 @@ const CONTINENTS: { name: string; lat: number; lng: number }[] = [
 
 /** Shorter names for labels. */
 const SHORT: Record<string, string> = {
-  "United States of America": "United States",
+  [USA]: "United States",
   "Central African Rep.": "C. African Rep.",
   "Dem. Rep. Congo": "DR Congo",
   "Bosnia and Herz.": "Bosnia",
@@ -138,7 +154,7 @@ function fitBox([w, s, e, n]: [number, number, number, number]): View {
   return clampView({ k, x: WORLD.w / 2 - ((x0 + x1) / 2) * k, y: WORLD.h / 2 - ((y0 + y1) / 2) * k }, WORLD);
 }
 const clampView = (v: View, map: MapData): View => {
-  const k = Math.min(MAX_K, Math.max(1, v.k));
+  const k = Math.min(MAX_K_US, Math.max(1, v.k));
   // Keep the map covering the frame (no panning off into empty space).
   const x = Math.min(0, Math.max(map.w - map.w * k, v.x));
   const y = Math.min(0, Math.max(map.h - map.h * k, v.y));
@@ -416,7 +432,9 @@ export default function WorldMap({
     (cx: number, cy: number, factor: number, smooth = false) => {
       setRegion(null);
       const zoomed = (v: View) => {
-        const k = Math.min(MAX_K, Math.max(1, v.k * factor));
+        // Zoomed in on the US and dragged elsewhere, the map keeps its zoom but goes no closer.
+        const cap = Math.max(v.k, maxZoom(map, (cx - v.x) / v.k, (cy - v.y) / v.k));
+        const k = Math.min(cap, Math.max(1, v.k * factor));
         const f = k / v.k;
         return clampView({ k, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f }, map);
       };
@@ -538,7 +556,11 @@ export default function WorldMap({
       const wPx = text.length * 5.6 + 6;
       return areaPx >= min && areaPx >= wPx * wPx * 0.45 ? wPx : null;
     };
+    // On the world map the states are named once a middling one has room for its postal code; until then it's "United States".
+    const kansas = map.shapes.find((c) => c.abbr === "KS");
+    const nameStates = !!kansas && kansas.a * px2 >= 150;
     for (const c of [...map.shapes].sort((a, b) => b.a - a.a)) {
+      if (map.kind === "world" && (c.abbr ? !nameStates : c.name === USA && nameStates)) continue;
       const areaPx = c.a * px2;
       const name = SHORT[c.name] ?? c.name;
       let text = name;
@@ -635,6 +657,8 @@ export default function WorldMap({
           )}
           {map.graticule && <path d={map.graticule} fill="none" stroke="#172624" strokeWidth={0.5 / view.k} />}
           {map.shapes.map((c) => {
+            // Close up, the plain US shape's rougher coast would peek out from under the states.
+            if (c.name === USA && view.k > 12) return null;
             const state = visited.get(c.id);
             const lit = !!state;
             const fill = state === "been" ? "#2f6247" : state === "planned" ? "#263a4c" : state === "wish" ? "#46293c" : "#25342c";
@@ -642,15 +666,16 @@ export default function WorldMap({
               <path
                 key={`${map.kind}-${c.id}`}
                 ref={(el) => {
-                  if (el) countryEls.current.set(c.id, el);
+                  // Pins and clicks in the US belong to a state.
+                  if (el && c.name !== USA) countryEls.current.set(c.id, el);
                   else countryEls.current.delete(c.id);
                 }}
                 d={c.d}
                 fill={fill}
                 // States get the solid, even borders of a classic US map; countries a lighter line.
-                stroke={map.kind === "us" ? "#7d978a" : state === "been" ? "#5aa27a" : state === "planned" ? "#5b82ad" : state === "wish" ? "#a8688c" : "#3e5147"}
+                stroke={map.kind === "us" ? "#7d978a" : state === "been" ? "#5aa27a" : state === "planned" ? "#5b82ad" : state === "wish" ? "#a8688c" : c.abbr ? "#5f7a6c" : "#3e5147"}
                 // (The state lines keep the same thickness on screen at any size: ~1.3px.)
-                strokeWidth={(map.kind === "us" ? 1.3 * u : lit ? 0.8 : 0.55) / view.k}
+                strokeWidth={(map.kind === "us" ? 1.3 * u : lit ? 0.8 : c.abbr ? 0.5 : 0.55) / view.k}
                 strokeLinejoin="round"
               >
                 <title>{c.name}</title>
