@@ -303,13 +303,38 @@ export type PlaceSuggestion = Point & {
   address: string;
   /** Same as `address` (older clients read this). */
   detail: string;
+  /** How wide or tall the place is in degrees (the larger), when known: how far the Atlas zooms in. */
+  span?: number;
 };
 
 /** OpenStreetMap tag values that say nothing useful about a place. */
 const VAGUE_KIND = new Set(["yes", "unclassified", "residential", "service", "primary", "secondary", "tertiary", "building"]);
 
+/** The parts of a Photon result we use. */
+type PhotonPlace = Partial<
+  Record<
+    | "type"
+    | "name"
+    | "osm_key"
+    | "osm_value"
+    | "housenumber"
+    | "street"
+    | "city"
+    | "town"
+    | "village"
+    | "district"
+    | "county"
+    | "locality"
+    | "state"
+    | "country"
+    | "countrycode"
+    | "postcode",
+    string
+  >
+>;
+
 /** Photon's osm_key/osm_value/type → a short label: "fast_food" → "Fast food", a house number → "Address". */
-function placeKind(p: Record<string, string | undefined>): string {
+function placeKind(p: PhotonPlace): string {
   if (p.type === "house" && !p.name) return "Address";
   if (p.type === "street" || p.osm_key === "highway") return "Street";
   const v = p.osm_value ?? "";
@@ -333,7 +358,7 @@ export async function suggestPlaces(db: Client, q: string, near: Point | null): 
   });
   if (!res.ok) throw new Error(`Photon ${res.status}`);
   const data = (await res.json()) as {
-    features: { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> }[];
+    features: { geometry: { coordinates: [number, number] }; properties: PhotonPlace & { extent?: [number, number, number, number] } }[];
   };
   const found = data.features.flatMap((f) => {
     const p = f.properties;
@@ -362,7 +387,10 @@ export async function suggestPlaces(db: Client, q: string, near: Point | null): 
       .filter(Boolean)
       .join(", ");
     const [lng, lat] = f.geometry.coordinates;
-    return [{ value, name, kind: placeKind(p), address, detail: address, lat, lng, postcode: p.postcode }];
+    // Photon's extent is [west, north, east, south].
+    const e = f.properties.extent;
+    const span = e ? Math.max(Math.abs(e[2] - e[0]), Math.abs(e[1] - e[3])) : undefined;
+    return [{ value, name, kind: placeKind(p), address, detail: address, lat, lng, span, postcode: p.postcode }];
   });
   // Two results that would read the same in the Location box (two branches of a chain in one town):
   // add the postcode so the saved text still finds the one picked.

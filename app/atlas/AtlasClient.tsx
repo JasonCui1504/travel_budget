@@ -8,10 +8,9 @@ import { api, btnCls, ghostCls, inputCls } from "../api";
 import { shrink } from "../shrink";
 import { dates, Lightbox, PhotoCaption } from "./Photos";
 import type { PinSuggestion } from "@/lib/atlas-suggestions";
-import WorldMap, { STAR, WISH, type Pin, type PlaceState, type SuggestedPin } from "./WorldMap";
+import WorldMap, { STAR, WISH, type Pin, type MapFocus, type PlaceState, type SuggestedPin } from "./WorldMap";
 
 type TripLite = { id: number; name: string; start_date: string; end_date: string };
-type Focus = { lat: number; lng: number; k?: number } | null;
 
 const cardCls = "rounded-lg border border-line bg-surface p-4";
 
@@ -123,7 +122,9 @@ export default function AtlasClient({
     initialTrip ? { tripId: initialTrip.id, name: initialTrip.name } : null
   );
   const [draft, setDraft] = useState<{ lat: number; lng: number; country: string } | null>(null);
-  const [focus, setFocus] = useState<Focus>(start ? { lat: start.lat, lng: start.lng } : null);
+  const [focus, setFocus] = useState<MapFocus>(start ? { lat: start.lat, lng: start.lng } : null);
+  /** A place just searched for: shown on the map, not saved yet. */
+  const [found, setFound] = useState<Found | null>(null);
   const place = places.find((p) => p.id === selected) ?? null;
 
   const isPlanned = (p: AtlasPlace) => stateOf(p, today) === "planned";
@@ -201,6 +202,7 @@ export default function AtlasClient({
     const s = suggested.find((x) => x.key === key);
     if (!s) return;
     setSelected(null);
+    setFound(null);
     setAdding({ tripId: s.trip_id, name: s.name, suggestion: s.key });
     setFormTrip(s.trip_id);
     setChosen(null);
@@ -224,12 +226,28 @@ export default function AtlasClient({
   }, [places, today]);
 
   function select(id: number | null, fly = false) {
+    // Opening a pin puts a search result away; a click on empty map doesn't.
+    if (found && !adding) {
+      if (id == null) return;
+      setFound(null);
+      setDraft(null);
+    }
     setSelected(id);
     const p = places.find((x) => x.id === id);
     if (fly && p) setFocus({ lat: p.lat, lng: p.lng });
   }
 
+  /** Fly to a search result and mark it; it fills in the form if that's open, else offers to save it. */
+  function showFound(p: Found) {
+    setChosen(null);
+    setSelected(null);
+    setFound(p);
+    setDraft({ lat: p.lat, lng: p.lng, country: "" });
+    setFocus({ lat: p.lat, lng: p.lng, k: zoomFor(p), exact: true });
+  }
+
   function startAdding(trip?: TripLite) {
+    setFound(null);
     setSelected(null);
     setDraft(null);
     setFormTrip(trip?.id ?? null);
@@ -251,7 +269,7 @@ export default function AtlasClient({
           {adding ? (
             <button
               className="inline-flex items-center gap-1.5 rounded-full border border-[#f0c674]/60 px-4 py-2 text-sm text-[#f0c674] transition-colors hover:bg-[#f0c674]/10"
-              onClick={() => (setAdding(null), setDraft(null))}
+              onClick={() => (setAdding(null), setDraft(null), setFound(null))}
             >
               <span aria-hidden>✕</span> Cancel adding
             </button>
@@ -260,6 +278,17 @@ export default function AtlasClient({
           )}
         </span>
       </div>
+
+      <MapSearch
+        places={places}
+        onPlace={(id) => {
+          setAdding(null);
+          setDraft(null);
+          setFound(null);
+          select(id, true);
+        }}
+        onPick={showFound}
+      />
 
       <WorldMap
         pins={pins}
@@ -292,17 +321,30 @@ export default function AtlasClient({
                 setChosen(null);
               }}
               onChoose={choose}
-              onLocate={(p) => {
-                setChosen(null);
-                setDraft({ ...p, country: "" });
-                setFocus({ ...p, k: 6 });
-              }}
+              found={found}
               onDone={(id) => {
                 setAdding(null);
                 setDraft(null);
+                setFound(null);
                 router.refresh();
                 if (id) setSelected(id);
               }}
+            />
+          ) : found ? (
+            <FoundPlace
+              key={found.value}
+              found={found}
+              onSaved={(id) => {
+                setFound(null);
+                setDraft(null);
+                setSelected(id);
+                router.refresh();
+              }}
+              onMore={() => {
+                setFormTrip(null);
+                setAdding({ tripId: null, name: found.name });
+              }}
+              onClose={() => (setFound(null), setDraft(null))}
             />
           ) : place ? (
             <PlacePanel key={place.id} place={place} trips={trips} uploads={uploads} onClose={() => setSelected(null)} />
@@ -332,7 +374,7 @@ export default function AtlasClient({
                   return (
                     <li key={p.id}>
                       <button
-                        onClick={() => (setAdding(null), setDraft(null), select(p.id, true))}
+                        onClick={() => (setAdding(null), setDraft(null), setFound(null), select(p.id, true))}
                         className={`flex w-full items-center gap-3 rounded border px-2 py-1.5 text-left transition-colors ${
                           p.id === selected ? "border-accent bg-lift" : "border-transparent hover:border-line hover:bg-surface"
                         }`}
@@ -446,6 +488,7 @@ export default function AtlasClient({
           onMap={(id) => {
             setAdding(null);
             setDraft(null);
+            setFound(null);
             select(id, true);
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
@@ -610,53 +653,154 @@ function VisitedPlaces({
   );
 }
 
-/** Place search (OpenStreetMap, via /api/places) that moves the draft pin. */
-function PlaceSearch({ onPick }: { onPick: (p: { value: string; lat: number; lng: number }) => void }) {
+type Found = { value: string; name: string; kind: string; detail: string; lat: number; lng: number; span?: number };
+
+/** How far to zoom in on a search result: all of a country, closer for a town. */
+function zoomFor(p: Found) {
+  // Overseas territories can make a country's extent span the globe, hence the minimum.
+  const min = p.kind === "Continent" ? 1.5 : 3;
+  return p.span ? Math.min(12, Math.max(min, 200 / p.span)) : 12;
+}
+
+/** The search box over the map: our own pins by name, then anywhere in the world (OpenStreetMap, via /api/places). */
+function MapSearch({ places, onPlace, onPick }: { places: AtlasPlace[]; onPlace: (id: number) => void; onPick: (p: Found) => void }) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<{ value: string; detail: string; lat: number; lng: number }[]>([]);
+  /** The last answer and the text it was for. */
+  const [answer, setAnswer] = useState<{ q: string; list: Found[]; failed?: boolean }>({ q: "", list: [] });
+  /** Enter pressed before the answer came: take the first result when it does. */
+  const waiting = useRef(false);
+  const text = q.trim();
+  const mine = text.length >= 2 ? places.filter((p) => p.name.toLowerCase().includes(text.toLowerCase())).slice(0, 3) : [];
+  const ready = answer.q === text;
+
+  function done() {
+    waiting.current = false;
+    setQ("");
+  }
+  function pick(p: Found) {
+    done();
+    onPick(p);
+  }
+  const pickRef = useRef(pick);
   useEffect(() => {
-    const text = q.trim();
+    pickRef.current = pick;
+  });
+
+  useEffect(() => {
     if (text.length < 3) return;
     const ctrl = new AbortController();
     const t = setTimeout(async () => {
+      let next: typeof answer = { q: text, list: [], failed: true };
       try {
         const res = await fetch(`/api/places?q=${encodeURIComponent(text)}`, { signal: ctrl.signal });
-        const data = (await res.json()) as { places?: typeof results };
-        setResults(data.places ?? []);
+        const data = (await res.json()) as { places?: Found[]; error?: string };
+        next = { q: text, list: data.places ?? [], failed: !res.ok || !!data.error };
       } catch {
-        // aborted or offline
+        // offline
       }
+      if (ctrl.signal.aborted) return;
+      setAnswer(next);
+      if (waiting.current && next.list[0]) pickRef.current(next.list[0]);
+      waiting.current = false;
     }, 300);
     return () => (clearTimeout(t), ctrl.abort());
-  }, [q]);
+  }, [text]);
+
+  function key(e: React.KeyboardEvent) {
+    if (e.key === "Escape") done();
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const own = mine.find((p) => p.name.toLowerCase() === text.toLowerCase());
+    if (own) return done(), onPlace(own.id);
+    if (ready && answer.list[0]) pick(answer.list[0]);
+    else if (!ready) waiting.current = true;
+  }
+
+  const row = "block w-full px-3 py-2 text-left text-sm hover:bg-lift focus:bg-lift";
   return (
     <div className="relative">
       <input
+        type="search"
         value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="…or search for a place"
+        onChange={(e) => {
+          waiting.current = false;
+          setQ(e.target.value);
+        }}
+        onKeyDown={key}
+        placeholder="🔍 Search for a city, country or sight…"
+        aria-label="Search the map"
+        autoComplete="off"
         className={`${inputCls} w-full`}
       />
-      {results.length > 0 && q.trim().length >= 3 && (
-        <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded border border-line bg-surface shadow-lg">
-          {results.map((r) => (
-            <li key={r.value}>
-              <button
-                type="button"
-                className="block w-full px-2 py-1.5 text-left text-sm hover:bg-lift"
-                onClick={() => {
-                  onPick(r);
-                  setQ("");
-                  setResults([]);
-                }}
-              >
-                <span className="text-prose">{r.value}</span>
-                {r.detail && <span className="ml-2 text-xs text-faint">{r.detail}</span>}
+      {(mine.length > 0 || text.length >= 3) && (
+        <ul className="absolute z-20 mt-1 max-h-80 w-full overflow-y-auto rounded border border-line bg-surface shadow-lg">
+          {mine.map((p) => (
+            <li key={p.id}>
+              <button type="button" className={row} onClick={() => (done(), onPlace(p.id))}>
+                <span className="text-prose">{p.name}</span>
+                <span className="ml-2 text-xs text-accent">already on your map</span>
               </button>
             </li>
           ))}
+          {text.length >= 3 &&
+            answer.list.map((r) => (
+              <li key={r.value}>
+                <button type="button" className={row} onClick={() => pick(r)}>
+                  <span className="text-prose">{r.name}</span>
+                  <span className="ml-2 text-xs text-faint">{[r.kind, r.detail !== r.name ? r.detail : ""].filter(Boolean).join(" · ")}</span>
+                </button>
+              </li>
+            ))}
+          {text.length >= 3 && !(ready && answer.list.length) && (
+            <li className="px-3 py-2 text-xs text-faint">
+              {!ready ? "Searching…" : answer.failed ? "Search isn't available right now. Try again in a bit." : "No places found."}
+            </li>
+          )}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** A place just searched for: save it in one tap, or open the full form for a trip or notes. */
+function FoundPlace({ found, onSaved, onMore, onClose }: { found: Found; onSaved: (id: number) => void; onMore: () => void; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(wishlist: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const { id } = await api<{ id: number }>("atlas/places", "POST", { name: found.name, lat: found.lat, lng: found.lng, trip_id: null, notes: "", wishlist });
+      onSaved(id);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  const pill = "rounded-full border px-3 py-1.5 text-sm transition-colors disabled:opacity-50";
+  return (
+    <div className={`${cardCls} flex flex-col gap-3`}>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base text-prose">{found.name}</h2>
+          {found.detail && found.detail !== found.name && <p className="text-xs text-faint">{found.detail}</p>}
+        </div>
+        <button className={ghostCls} onClick={onClose} aria-label="Close">
+          ✕
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button disabled={busy} onClick={() => save(true)} className={`${pill} border-[#f28bc2] bg-[#f28bc2]/15 text-[#f28bc2] hover:bg-[#f28bc2]/25`}>
+          ★ Want to go
+        </button>
+        <button disabled={busy} onClick={() => save(false)} className={`${pill} border-[#7fd3a0] bg-[#7fd3a0]/15 text-[#7fd3a0] hover:bg-[#7fd3a0]/25`}>
+          ● Been there
+        </button>
+        <button disabled={busy} onClick={onMore} className="px-1 text-sm text-accent hover:text-prose">
+          Add to a trip, notes…
+        </button>
+      </div>
+      {error && <p className="text-xs text-[#e07a6a]">{error}</p>}
     </div>
   );
 }
@@ -707,7 +851,7 @@ function AddPlace({
   chosen,
   onTrip,
   onChoose,
-  onLocate,
+  found,
   onDone,
 }: {
   trips: TripLite[];
@@ -719,7 +863,8 @@ function AddPlace({
   chosen: PinSuggestion | null;
   onTrip: (id: number | null) => void;
   onChoose: (s: PinSuggestion) => void;
-  onLocate: (p: { lat: number; lng: number }) => void;
+  /** A place searched for while the form is open: names it too, unless a name was typed. */
+  found: Found | null;
   onDone: (id: number | null) => void;
 }) {
   const [name, setName] = useState(initial.name);
@@ -742,9 +887,16 @@ function AddPlace({
     setName(chosen.name);
   }
 
+  const [searched, setSearched] = useState(found);
+  if (found && found !== searched) {
+    // The old name stays only if it was typed by hand.
+    if (!name || name === searched?.name || name === draft?.country || name === chosen?.name) setName(found.name);
+    setSearched(found);
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft) return setError("Click the map (or search) to place the pin first");
+    if (!draft) return setError("Search or click the map to place the pin first");
     setBusy(true);
     setError("");
     try {
@@ -807,18 +959,9 @@ function AddPlace({
             Pin at {draft.lat.toFixed(2)}°, {draft.lng.toFixed(2)}° — click the map again to move it.
           </>
         ) : (
-          <>Click the map to drop the pin (zoom in for precision).</>
+          <>Search above the map, or click it to drop the pin.</>
         )}
       </p>
-      <PlaceSearch
-        onPick={(p) => {
-          onLocate(p);
-          if (!typed.current || !name) {
-            setName(p.value.split(",")[0]);
-            typed.current = true;
-          }
-        }}
-      />
       <input
         value={name}
         onChange={(e) => {

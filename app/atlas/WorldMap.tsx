@@ -85,6 +85,8 @@ export const WISH = "#f28bc2";
 export const STAR = "M0-6.4 1.9-2.6 6.1-2 3 1 3.8 5.2 0 3.2-3.8 5.2-3 1-6.1-2-1.9-2.6Z";
 /** A pin we think belongs on the map but isn't saved: drawn hollow, click to add it. */
 export type SuggestedPin = { key: string; lat: number; lng: number; label: string };
+/** Where to fly. Normally never zooms out; `exact` goes to zoom `k` (on the world map's scale) either way. */
+export type MapFocus = { lat: number; lng: number; k?: number; exact?: boolean } | null;
 type View = { x: number; y: number; k: number };
 
 const MAX_K = 40;
@@ -264,7 +266,7 @@ export default function WorldMap({
   /** In "add a place" mode a click drops the draft pin instead of selecting. */
   adding: boolean;
   /** Bumped (new object) to fly the view to a point. */
-  focus: { lat: number; lng: number; k?: number } | null;
+  focus: MapFocus;
   suggested?: SuggestedPin[];
   onSelect: (id: number | null) => void;
   onPick: (p: { lat: number; lng: number; country: string }) => void;
@@ -387,7 +389,8 @@ export default function WorldMap({
       const xy = map.project(focus.lat, focus.lng);
       const on = xy ? map : WORLD;
       const [px, py] = xy ?? WORLD.project(focus.lat, focus.lng) ?? [0, 0];
-      const k = Math.max(xy ? view.k : 1, focus.k ?? 4);
+      // The US map starts out about four times closer than the world map.
+      const k = focus.exact ? Math.max(1, (focus.k ?? 4) / (on.kind === "us" ? 4 : 1)) : Math.max(xy ? view.k : 1, focus.k ?? 4);
       setRegion(null);
       if (!xy) {
         setMap(WORLD);
