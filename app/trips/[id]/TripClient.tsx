@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { totalsByType } from "@/lib/expense-types";
 import { isFlight } from "@/lib/flight";
 import type { EventStatus } from "@/lib/db";
 import type { EstimatedExpense, Expense, Person, Todo, Trip, TripDay, TripEvent, TripIdea } from "@/lib/queries";
@@ -14,6 +15,7 @@ import EmailItinerary from "./EmailItinerary";
 import TripPhotos from "./TripPhotos";
 import TripDocuments, { EventDocuments } from "./TripDocuments";
 import { api, btnCls, ghostCls, inputCls, usd } from "../../api";
+import CategoryBars from "../../CategoryBars";
 import { CategorySelect } from "../../CategorySelect";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "../../FlightFields";
 import { Linkified } from "./Linkified";
@@ -2073,6 +2075,14 @@ export default function TripClient({
         </section>
         )}
       </div>
+
+      {/* Where this trip's money went; nothing to break down until something is logged. */}
+      {expenses.length > 0 && (
+        <section className="rounded-lg border border-line bg-surface p-4">
+          <h2 className="mb-3 text-sm font-medium text-subtle">By expense type</h2>
+          <CategoryBars rows={totalsByType(expenses)} total={spent} />
+        </section>
+      )}
 
       {/* What's still expected to be spent (not counted in the budget) */}
       <EstimatedExpenses
