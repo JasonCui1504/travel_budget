@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest } from "next/server";
+import { secretMatches } from "@/lib/auth";
 import { getTravelDb } from "@/lib/db";
 import { tripStarts } from "@/lib/queries";
 
@@ -15,12 +15,7 @@ export const dynamic = "force-dynamic";
 // viewer's own), so a flight leaving the night before is negative.
 
 function authorized(request: NextRequest): boolean {
-  const secret = process.env.TRAVEL_FEED_SECRET;
-  const given = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  if (!secret || !given) return false;
-  const a = createHash("sha256").update(given).digest();
-  const b = createHash("sha256").update(secret).digest();
-  return timingSafeEqual(a, b);
+  return secretMatches(request.headers.get("authorization")?.replace(/^Bearer\s+/i, ""), process.env.TRAVEL_FEED_SECRET);
 }
 
 export async function GET(request: NextRequest) {

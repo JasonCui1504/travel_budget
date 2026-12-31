@@ -1,4 +1,4 @@
-import { createHmac, scryptSync, timingSafeEqual } from "crypto";
+import { createHash, createHmac, scryptSync, timingSafeEqual } from "crypto";
 import type { NextRequest } from "next/server";
 import { getTravelDb } from "./db";
 
@@ -127,6 +127,13 @@ export function calendarToken(tripId: number): string {
 
 export function validCalendarToken(tripId: number, token: string | null): boolean {
   return !!token && !!secret() && /^[0-9a-f]{32}$/.test(token) && safeEqual(calendarToken(tripId), token);
+}
+
+/** Whether a token sent by a device or another server is the shared secret; never when either is missing. */
+export function secretMatches(given: string | null | undefined, secret: string | undefined): boolean {
+  if (!secret || !given) return false;
+  const digest = (s: string) => createHash("sha256").update(s).digest();
+  return timingSafeEqual(digest(given), digest(secret));
 }
 
 /** Whether a request comes from one of our schedulers: "Authorization: Bearer <CRON_SECRET>". */
