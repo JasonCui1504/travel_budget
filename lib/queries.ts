@@ -136,9 +136,8 @@ function visible(col: string): string {
  */
 export const CATEGORIES = [
   "Flights", // airfare, bag fees, seats
-  "Car/Train/Bus", // rental car, gas, parking, tolls, train and bus tickets
+  "Car/Train/Bus", // rental car, gas, parking, tolls, rideshare, taxis, trains, buses, local transit
   "Lodging", // hotels, Airbnb, resort fees
-  "Getting around", // rideshare, taxis, local transit
   "Food & drink", // everyday meals, groceries, coffee
   "Dates & activities", // special dinners, shows, tickets, attractions
   "Gifts & shopping", // presents, souvenirs, things bought there
