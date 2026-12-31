@@ -5,10 +5,10 @@ import type { ExpenseTypeTotal } from "@/lib/expense-types";
 import { usd } from "../../api";
 
 /**
- * A trip's spending as one bar split by expense type, with the types as its
- * legend. Hover (or tap, or tab to) a segment or its legend entry for the exact
- * numbers. A type whose credits outweigh its costs has no segment, so its
- * amount stands in the legend instead.
+ * A trip's spending as one bar split by expense type, with the types and their
+ * shares as its legend. Hover (or tap, or tab to) a segment or its legend entry
+ * for the exact amount. A type whose credits outweigh its costs has no segment,
+ * so its amount stands in the legend instead.
  */
 export default function ExpenseTypeBar({ rows, colors }: { rows: ExpenseTypeTotal[]; colors: Map<string, string> }) {
   const [active, setActive] = useState<string | null>(null);
@@ -91,7 +91,7 @@ export default function ExpenseTypeBar({ rows, colors }: { rows: ExpenseTypeTota
               className={`flex cursor-default items-center gap-1.5 py-0.5 transition-colors ${sel === p ? "text-prose" : ""}`}
             >
               <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: colors.get(p.category) }} />
-              {p.category}
+              {p.category} <span className="tabular-nums text-subtle">{p.pct}</span>
             </button>
           </li>
         ))}

@@ -130,14 +130,15 @@ function visible(col: string): string {
 }
 
 /**
- * The expense types, for expenses and trip estimates alike. Seven so each gets
- * its own chart colour. "Flights" must keep "flight" in its name: that's what
+ * The expense types, for expenses and trip estimates alike. No more than there
+ * are TYPE_COLORS, so each gets its own chart colour. "Flights" must keep "flight" in its name: that's what
  * gives an expense its route fields (lib/flight.ts).
  */
 export const CATEGORIES = [
   "Flights", // airfare, bag fees, seats
+  "Car/Train/Bus", // rental car, gas, parking, tolls, train and bus tickets
   "Lodging", // hotels, Airbnb, resort fees
-  "Getting around", // rental car, gas, parking, tolls, rideshare, trains, transit
+  "Getting around", // rideshare, taxis, local transit
   "Food & drink", // everyday meals, groceries, coffee
   "Dates & activities", // special dinners, shows, tickets, attractions
   "Gifts & shopping", // presents, souvenirs, things bought there
