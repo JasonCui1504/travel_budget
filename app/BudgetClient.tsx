@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { BudgetSummary, Expense, Todo } from "@/lib/queries";
 import { Amount, CreditToggle, signedAmount } from "./CreditToggle";
+import { OTHER_COLOR as OTHER, TYPE_COLORS, typeColors } from "@/lib/expense-types";
 import { isFlight } from "@/lib/flight";
 import { api, btnCls, ghostCls, inputCls, usd } from "./api";
 import CategoryBars from "./CategoryBars";
@@ -26,14 +27,6 @@ function monthName(m: string, long = false) {
     month: long ? "long" : "short",
     ...(long ? { year: "numeric" } : {}),
   });
-}
-
-// Expense-type colours, assigned in order of total spend; types past the palette share OTHER.
-const CATEGORY_COLORS = ["#3987e5", "#e87ba4", "#17a06b", "#e0a63a", "#9a7be8", "#3fb8c4", "#e5794a"];
-const OTHER = "#6b7a72";
-
-function categoryColors(rows: BudgetSummary["byCategory"]): Map<string, string> {
-  return new Map(rows.map((r, i) => [r.category, CATEGORY_COLORS[i] ?? OTHER]));
 }
 
 /** "2026-10-01".."2026-10-03" → "10/1–3"; across months "10/30–11/2"; one day "10/1". */
@@ -209,8 +202,8 @@ function TripBars({ rows, colors }: { rows: BudgetSummary["byTrip"]; colors: Map
 function CategoryDonut({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
   const [active, setActive] = useState<string | null>(null);
   // Types past the palette all wear the same grey, so they share one slice. Net refunds have no slice.
-  const named = rows.slice(0, CATEGORY_COLORS.length);
-  const rest = rows.slice(CATEGORY_COLORS.length);
+  const named = rows.slice(0, TYPE_COLORS.length);
+  const rest = rows.slice(TYPE_COLORS.length);
   const parts = [
     ...named.map((r) => ({ key: r.category, label: r.category, value: r.total, color: colors.get(r.category) ?? OTHER })),
     { key: "\0rest", label: `${rest.length} smaller ${rest.length === 1 ? "type" : "types"}`, value: rest.reduce((t, r) => t + Math.max(0, r.total), 0), color: OTHER },
@@ -378,7 +371,7 @@ export default function BudgetClient({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const people = summary.people.map((p) => p.person);
-  const catColors = categoryColors(summary.byCategory);
+  const catColors = typeColors(summary.byCategory.map((r) => r.category));
   const me = people.find((p) => p.slug === user) ?? people[0];
   const thisMonth = new Date().toISOString().slice(0, 7);
   const defaultMonth = summary.months.includes(thisMonth) ? thisMonth : summary.months[0];
