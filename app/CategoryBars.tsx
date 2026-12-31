@@ -1,12 +1,8 @@
 import type { ExpenseTypeTotal } from "@/lib/expense-types";
 import { usd } from "./api";
 
-/**
- * Spending by expense type, one bar per type (net of credits), biggest first.
- * Pass colors only where they mean something elsewhere on the page (the budget
- * page's donut and trip bars); without them every bar is the same green.
- */
-export default function CategoryBars({ rows, total, colors }: { rows: ExpenseTypeTotal[]; total: number; colors?: Map<string, string> }) {
+/** Spending by expense type, one bar per type (net of credits), biggest first: the legend of the budget page's donut. */
+export default function CategoryBars({ rows, total, colors }: { rows: ExpenseTypeTotal[]; total: number; colors: Map<string, string> }) {
   const max = Math.max(...rows.map((r) => r.total), 1);
   return (
     <div className="grid gap-x-8 gap-y-2.5 md:grid-cols-2">
@@ -28,7 +24,7 @@ export default function CategoryBars({ rows, total, colors }: { rows: ExpenseTyp
             </span>
           </div>
           <div className="mt-1 h-2 w-full rounded-sm bg-line">
-            <div className="h-full rounded-sm" style={{ width: `${Math.max(0, r.total / max) * 100}%`, background: colors ? colors.get(r.category) : "#17a06b" }} />
+            <div className="h-full rounded-sm" style={{ width: `${Math.max(0, r.total / max) * 100}%`, background: colors.get(r.category) }} />
           </div>
         </div>
       ))}

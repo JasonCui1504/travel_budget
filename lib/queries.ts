@@ -231,6 +231,15 @@ export async function listExpenses(): Promise<Expense[]> {
   }));
 }
 
+/**
+ * Expense types in the order the budget page ranks (and so colours) them: by
+ * the budget year's spending. Lets a trip page use the same colours.
+ */
+export async function rankedTypes(): Promise<string[]> {
+  const [cycle, expenses] = await Promise.all([getCycle(), listExpenses()]);
+  return totalsByType(expenses.filter((e) => e.month >= cycle.start_month && e.month <= cycle.end_month)).map((t) => t.category);
+}
+
 export type PersonSummary = {
   person: Person;
   unlocked: number;
