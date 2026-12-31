@@ -16,7 +16,7 @@ export function totalsByType(expenses: { category: string; amount: number }[]): 
 }
 
 // Expense-type colours, assigned in order of the budget year's spending; types past the palette share OTHER_COLOR.
-export const TYPE_COLORS = ["#3987e5", "#e87ba4", "#17a06b", "#e0a63a", "#9a7be8", "#3fb8c4", "#e5794a"];
+export const TYPE_COLORS = ["#3987e5", "#e87ba4", "#17a06b", "#e0a63a", "#9a7be8", "#3fb8c4", "#e5794a", "#b04a8c"];
 export const OTHER_COLOR = "#6b7a72";
 
 export function typeColors(categories: string[]): Map<string, string> {
