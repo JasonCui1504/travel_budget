@@ -1,5 +1,6 @@
 import { airport } from "./airports";
 import { getTravelDb, type EventStatus } from "./db";
+import { totalsByType, type ExpenseTypeTotal } from "./expense-types";
 import { instantOf, validZone } from "./time";
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -258,8 +259,7 @@ export type BudgetSummary = {
     total: number;
     categories: Record<string, number>;
   }[];
-  /** count: expenses; credits: credits (negative amounts), which are netted into total. */
-  byCategory: { category: string; total: number; count: number; credits: number }[];
+  byCategory: ExpenseTypeTotal[];
   forecast: Forecast;
 };
 
@@ -308,7 +308,6 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
   const trips = await listTrips();
   const tripById = new Map(trips.map((t) => [t.id, t]));
   const tripTotals = new Map<number | null, { total: number; categories: Record<string, number> }>();
-  const catTotals = new Map<string, { total: number; count: number; credits: number }>();
   for (const e of inCycle) {
     const key = e.trip_id != null && tripById.has(e.trip_id) ? e.trip_id : null;
     const cat = e.category.trim() || "Other";
@@ -316,11 +315,6 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
     t.total += e.amount;
     t.categories[cat] = (t.categories[cat] ?? 0) + e.amount;
     tripTotals.set(key, t);
-    const c = catTotals.get(cat) ?? { total: 0, count: 0, credits: 0 };
-    c.total += e.amount;
-    if (e.amount < 0) c.credits += 1;
-    else c.count += 1;
-    catTotals.set(cat, c);
   }
   const byTrip = [...tripTotals.entries()]
     .map(([trip_id, t]) => {
@@ -328,9 +322,7 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
       return { trip_id, name: trip?.name ?? "", start_date: trip?.start_date ?? "", end_date: trip?.end_date ?? "", ...t };
     })
     .sort((a, b) => (a.trip_id == null ? 1 : b.trip_id == null ? -1 : b.total - a.total));
-  const byCategory = [...catTotals.entries()]
-    .map(([category, c]) => ({ category, ...c }))
-    .sort((a, b) => b.total - a.total);
+  const byCategory = totalsByType(inCycle);
   const spent = summaries.reduce((s, p) => s + p.spent, 0);
   return {
     cycle,

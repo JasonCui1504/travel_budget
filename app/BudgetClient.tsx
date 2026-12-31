@@ -7,6 +7,7 @@ import type { BudgetSummary, Expense, Todo } from "@/lib/queries";
 import { Amount, CreditToggle, signedAmount } from "./CreditToggle";
 import { isFlight } from "@/lib/flight";
 import { api, btnCls, ghostCls, inputCls, usd } from "./api";
+import CategoryBars from "./CategoryBars";
 import { CategorySelect } from "./CategorySelect";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "./FlightFields";
 import Todos from "./Todos";
@@ -355,37 +356,6 @@ function ForecastCard({ summary }: { summary: BudgetSummary }) {
       {f.unestimated.length > 0 && <p className="mt-2 text-xs text-faint">Not included, no estimated costs yet: {tripLinks(f.unestimated)}</p>}
       {f.months.length === 0 && f.unestimated.length === 0 && <p className="mt-2 text-xs text-faint">No trips coming up in this budget year.</p>}
     </section>
-  );
-}
-
-function CategoryBars({ rows, total, colors }: { rows: BudgetSummary["byCategory"]; total: number; colors: Map<string, string> }) {
-  const max = Math.max(...rows.map((r) => r.total), 1);
-  return (
-    <div className="grid gap-x-8 gap-y-2.5 md:grid-cols-2">
-      {rows.map((r) => (
-        <div key={r.category}>
-          <div className="flex items-baseline gap-2 text-sm">
-            <span className="text-subtle">{r.category}</span>
-            <span className="text-xs text-faint">
-              {[
-                r.count > 0 && `${r.count} ${r.count === 1 ? "expense" : "expenses"}`,
-                r.credits > 0 && `${r.credits} ${r.credits === 1 ? "credit" : "credits"}`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-            <span className="ml-auto tabular-nums text-prose">{usd(r.total)}</span>
-            <span className="w-10 text-right text-xs tabular-nums text-faint">
-              {total > 0 ? `${((r.total / total) * 100).toFixed(0)}%` : ""}
-            </span>
-          </div>
-          <div className="mt-1 h-2 w-full rounded-sm" style={{ background: TRACK }}>
-            <div className="h-full rounded-sm" style={{ width: `${Math.max(0, r.total / max) * 100}%`, background: colors.get(r.category) }} />
-          </div>
-        </div>
-      ))}
-      {rows.length === 0 && <p className="text-sm text-faint">No spending logged yet.</p>}
-    </div>
   );
 }
 
