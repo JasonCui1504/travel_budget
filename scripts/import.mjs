@@ -41,7 +41,7 @@ if (Number(existing.rows[0].n) > 0 && !replace) {
   process.exit(1);
 }
 if (replace) {
-  for (const t of ["estimates", "trip_ideas", "trip_bookings", "trip_days", "trip_events", "expenses", "trips", "month_unlocks", "people", "cycles"]) {
+  for (const t of ["estimates", "trip_ideas", "trip_bookings", "trip_days", "trip_events", "expenses", "trips", "month_unlocks", "contribution_changes", "people", "cycles"]) {
     await db.execute(`DELETE FROM ${t}`);
   }
 }

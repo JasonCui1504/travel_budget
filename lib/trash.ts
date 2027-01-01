@@ -37,6 +37,10 @@ const KINDS: Record<string, { noun: string; label: (r: Row) => string; tripCol?:
   },
   trip_idea_items: { noun: "Idea", label: (r) => String(r.text), tripCol: "trip_id" },
   travel_todos: { noun: "To-do", label: (r) => String(r.text), tripCol: "trip_id" },
+  contribution_changes: {
+    noun: "Contribution change",
+    label: (r) => `$${Number(r.amount).toLocaleString("en-US")} a month from ${r.month}`,
+  },
   estimates: { noun: "Monthly estimate", label: (r) => String(r.category) },
   trip_documents: { noun: "Document", label: (r) => String(r.name), tripCol: "trip_id" },
   atlas_places: { noun: "Atlas place", label: (r) => String(r.name), tripCol: "trip_id" },
@@ -194,6 +198,10 @@ export async function restoreFromBin(id: number): Promise<{ ok: true } | { error
   if (main.person_id != null) {
     const person = await select(db, "SELECT id FROM people WHERE id = ?", [Number(main.person_id)]);
     if (!person.length) return { error: "The person it belonged to no longer exists" };
+  }
+  if (table === "contribution_changes") {
+    const taken = await select(db, "SELECT id FROM contribution_changes WHERE person_id = ? AND month = ?", [Number(main.person_id), String(main.month)]);
+    if (taken.length) return { error: `There's already another change from ${main.month} — remove that one first` };
   }
   // A document outlives its event: if that's gone, it comes back on the trip alone.
   if (table === "trip_documents" && main.event_id != null) {

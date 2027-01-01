@@ -8,7 +8,7 @@ import { api, btnCls, ghostCls, inputCls, usd } from "./api";
 type TripRef = { id: number; name: string; start_date: string };
 
 /** The budget page's To do list: things to sort out, each with an optional cost estimate. */
-export default function Todos({ todos, trips, leftForYear }: { todos: Todo[]; trips: TripRef[]; leftForYear: number }) {
+export default function Todos({ todos, trips, leftInPool }: { todos: Todo[]; trips: TripRef[]; leftInPool: number }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -138,8 +138,8 @@ export default function Todos({ todos, trips, leftForYear }: { todos: Todo[]; tr
             <>
               {" "}
               · leaves{" "}
-              <span className={`tabular-nums ${leftForYear - estimated >= 0 ? "text-prose" : "text-red-400"}`}>{usd(leftForYear - estimated)}</span>{" "}
-              of the year&apos;s pool
+              <span className={`tabular-nums ${leftInPool - estimated >= 0 ? "text-prose" : "text-red-400"}`}>{usd(leftInPool - estimated)}</span>{" "}
+              of the full pool
             </>
           )}
         </span>
