@@ -269,6 +269,7 @@ const RENAMED_TYPES = [
   ["Dates & activities", "Tours & activities"],
   ["Gifts & shopping", "Trip extras"],
   ["Getting around", "Car/Train/Bus"],
+  ["Hotels", "Lodging"],
 ];
 
 /** Upgrades databases created by earlier versions; safe to run every start. */
