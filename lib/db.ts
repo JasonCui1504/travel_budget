@@ -264,10 +264,11 @@ const SCHEMA = [
   )`,
 ];
 
-/** Expense types that were renamed, [old, new]: expenses and estimated costs under the old name move to the new one. */
+/** Expense types that were renamed or merged, [old, new]: expenses and estimated costs under the old one move to the new one. */
 const RENAMED_TYPES = [
   ["Dates & activities", "Tours & activities"],
   ["Gifts & shopping", "Trip extras"],
+  ["Getting around", "Car/Train/Bus"],
 ];
 
 /** Upgrades databases created by earlier versions; safe to run every start. */
