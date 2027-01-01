@@ -131,17 +131,18 @@ function visible(col: string): string {
 
 /**
  * The expense types, for expenses and trip estimates alike. No more than there
- * are TYPE_COLORS, so each gets its own chart colour. "Flights" must keep "flight" in its name: that's what
- * gives an expense its route fields (lib/flight.ts).
+ * are TYPE_COLORS, so each gets its own chart colour. "Flights" must keep
+ * "flight" in its name: that's what gives an expense its route fields
+ * (lib/flight.ts). Renaming one? Add it to RENAMED_TYPES in lib/db.ts so what's
+ * already logged follows.
  */
 export const CATEGORIES = [
   "Flights", // airfare, bag fees, seats
-  "Car/Train/Bus", // rental car, gas, parking, tolls, train and bus tickets
+  "Car/Train/Bus", // rental car, gas, parking, tolls, rideshare, taxis, trains, buses, local transit
   "Lodging", // hotels, Airbnb, resort fees
-  "Getting around", // rideshare, taxis, local transit
   "Food & drink", // everyday meals, groceries, coffee
-  "Dates & activities", // special dinners, shows, tickets, attractions
-  "Gifts & shopping", // presents, souvenirs, things bought there
+  "Tours & activities", // tours, shows, tickets, attractions, special dinners
+  "Trip extras", // gifts, souvenirs, shopping, anything extra bought for the trip
   "Other",
 ];
 

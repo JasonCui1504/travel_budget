@@ -264,6 +264,13 @@ const SCHEMA = [
   )`,
 ];
 
+/** Expense types that were renamed or merged, [old, new]: expenses and estimated costs under the old one move to the new one. */
+const RENAMED_TYPES = [
+  ["Dates & activities", "Tours & activities"],
+  ["Gifts & shopping", "Trip extras"],
+  ["Getting around", "Car/Train/Bus"],
+];
+
 /** Upgrades databases created by earlier versions; safe to run every start. */
 async function migrate(client: Client): Promise<void> {
   const cols = await client.execute("PRAGMA table_info(trip_events)");
@@ -382,6 +389,14 @@ async function migrate(client: Client): Promise<void> {
       "UPDATE trip_events SET end_hour = 24 WHERE end_hour > 24",
       "UPDATE trip_events SET end_hour = start_hour + 0.25 WHERE end_hour <= start_hour",
     ],
+    "write"
+  );
+
+  // Every start, so rows restored from the Bin follow too.
+  await client.batch(
+    RENAMED_TYPES.flatMap(([from, to]) =>
+      ["expenses", "trip_estimated_expenses"].map((table) => ({ sql: `UPDATE ${table} SET category = ? WHERE category = ?`, args: [to, from] }))
+    ),
     "write"
   );
 }
