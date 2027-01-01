@@ -10,7 +10,6 @@ import { isFlight } from "@/lib/flight";
 import { api, btnCls, ghostCls, inputCls, usd } from "./api";
 import CategoryBars from "./CategoryBars";
 import { CategorySelect } from "./CategorySelect";
-import Contributions from "./Contributions";
 import FlightFields, { emptyFlight, flightPayload, routeLabel, type FlightValue } from "./FlightFields";
 import Todos from "./Todos";
 import { loggedDay } from "./trips/plan";
@@ -28,13 +27,6 @@ function monthName(m: string, long = false) {
     month: long ? "long" : "short",
     ...(long ? { year: "numeric" } : {}),
   });
-}
-
-/** The month `by` months after one: ("2026-11", 3) → "2027-02". */
-function addMonths(m: string, by: number): string {
-  const [y, mo] = m.split("-").map(Number);
-  const n = y * 12 + mo - 1 + by;
-  return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, "0")}`;
 }
 
 /** "2026-10-01".."2026-10-03" → "10/1–3"; across months "10/30–11/2"; one day "10/1". */
@@ -483,31 +475,12 @@ export default function BudgetClient({
   // The next month to unlock, and what everyone adds to the pool that month.
   const nextMonth = summary.months.find((m) => m > summary.unlockedThrough);
   const nextAdds = summary.people.reduce((s, p) => s + (p.months.find((m) => m.month === nextMonth)?.contribution ?? 0), 0);
-  // Where the budget can end: not before its last month with spending, and up to two years past its current end.
-  const { start_month: start, end_month: end } = summary.cycle;
-  const lastSpent = expenses.reduce((last, e) => (e.month <= end && e.month > last ? e.month : last), addMonths(start, 1));
-  const endMonths: string[] = [];
-  for (let m = lastSpent; m <= addMonths(end, 24) && m < addMonths(start, 120); m = addMonths(m, 1)) endMonths.push(m);
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xl font-medium text-prose">
-          Budget · {monthName(start, true)} –
-          <select
-            value={end}
-            disabled={busy}
-            onChange={(e) => run(() => api("cycle", "PUT", { end_month: e.target.value }))}
-            className={`${inputCls} py-0.5 text-lg`}
-            aria-label="Last month of the budget"
-            title="Move the end of the budget"
-          >
-            {endMonths.map((m) => (
-              <option key={m} value={m}>
-                {monthName(m, true)}
-              </option>
-            ))}
-          </select>
+        <h1 className="text-xl font-medium text-prose">
+          Budget · {monthName(summary.cycle.start_month, true)} – {monthName(summary.cycle.end_month, true)}
         </h1>
         {error && <p className="text-sm text-red-400">{error}</p>}
       </div>
@@ -566,7 +539,7 @@ export default function BudgetClient({
           <p className="text-xs text-faint">If every month unlocks</p>
           <p className="mt-1 text-xl tabular-nums text-subtle">{usd(ifAllUnlocked)}</p>
           <p className="mt-1 text-xs text-faint">
-            left by {monthName(end, true)} — not usable yet; {usd(ifAllUnlocked - summary.remaining, 0)} still locked
+            left by {monthName(summary.cycle.end_month, true)} — not usable yet; {usd(ifAllUnlocked - summary.remaining, 0)} still locked
           </p>
         </div>
       </div>
@@ -575,9 +548,18 @@ export default function BudgetClient({
       <div className="grid gap-3 md:grid-cols-2">
         {summary.people.map((p) => {
           const ok = p.remaining >= 0;
+          // What they put in this month, and the next change to it.
+          const now = p.contributions.find((c) => c.from <= defaultMonth && defaultMonth <= c.to)!;
+          const next = p.contributions.find((c) => c.from > defaultMonth);
           return (
             <div key={p.person.id} className="rounded-lg border border-line bg-surface p-4">
-              <Contributions summary={p} run={run} busy={busy} />
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="text-prose">{p.person.name}</span>
+                <Link href="/settings" className="text-xs tabular-nums text-faint hover:text-prose" title="Change in Settings">
+                  {usd(now.amount, 0)} / month
+                  {next && `, ${usd(next.amount, 0)} from ${monthName(next.from, true)}`}
+                </Link>
+              </div>
               <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
                 <div>
                   <dt className="text-xs text-faint">Unlocked</dt>

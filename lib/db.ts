@@ -41,7 +41,7 @@ const SCHEMA = [
     amount REAL NOT NULL CHECK (amount >= 0),
     UNIQUE (person_id, month)
   )`,
-  // One budget period, e.g. 2026-09 through 2027-06. The end can be moved on the budget page.
+  // One budget period, e.g. 2026-09 through 2027-06. The end can be moved on /settings.
   `CREATE TABLE IF NOT EXISTS cycles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     start_month TEXT NOT NULL,

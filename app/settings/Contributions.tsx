@@ -2,15 +2,15 @@
 
 import { useState } from "react";
 import type { PersonSummary } from "@/lib/queries";
-import { api, btnCls, ghostCls, inputCls, usd } from "./api";
+import { api, btnCls, ghostCls, inputCls, usd } from "../api";
 
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 type Stretch = PersonSummary["contributions"][number];
 
-/** "2027-01" → "Jan 2027". */
-function shortMonth(m: string) {
+/** "2027-01" → "Jan 2027", or "January 2027" when long. */
+export function monthLabel(m: string, month: "short" | "long" = "short") {
   const [y, mo] = m.split("-").map(Number);
-  return new Date(y, mo - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+  return new Date(y, mo - 1, 1).toLocaleDateString("en-US", { month, year: "numeric" });
 }
 
 function AmountInput({ person, stretch, run }: { person: PersonSummary["person"]; stretch: Stretch; run: Run }) {
@@ -19,7 +19,7 @@ function AmountInput({ person, stretch, run }: { person: PersonSummary["person"]
       type="number"
       step="1"
       min="0"
-      aria-label={`${person.name}'s monthly contribution from ${shortMonth(stretch.from)}`}
+      aria-label={`${person.name}'s monthly contribution from ${monthLabel(stretch.from)}`}
       defaultValue={stretch.amount}
       key={stretch.amount}
       onBlur={(e) => {
@@ -83,7 +83,7 @@ export default function Contributions({ summary, run, busy }: { summary: PersonS
           {contributions.map((c, i) => (
             <li key={c.from} className="flex items-center gap-2">
               <span className="min-w-0 flex-1 tabular-nums">
-                {c.from === c.to ? shortMonth(c.from) : `${shortMonth(c.from)} – ${shortMonth(c.to)}`}
+                {c.from === c.to ? monthLabel(c.from) : `${monthLabel(c.from)} – ${monthLabel(c.to)}`}
               </span>
               <AmountInput person={person} stretch={c} run={run} />
               {/* The first stretch is where the budget starts, so there's nothing to fall back to. */}
@@ -92,7 +92,7 @@ export default function Contributions({ summary, run, busy }: { summary: PersonS
                 disabled={busy}
                 onClick={() => run(() => api(`contributions/${c.id}`, "DELETE"))}
                 className={`${ghostCls} w-4 disabled:opacity-50 ${i === 0 ? "invisible" : ""}`}
-                aria-label={`Remove the change from ${shortMonth(c.from)}`}
+                aria-label={`Remove the change from ${monthLabel(c.from)}`}
                 title={`Remove: stays at ${usd(contributions[i - 1]?.amount ?? 0, 0)} instead`}
               >
                 ✕
@@ -112,7 +112,7 @@ export default function Contributions({ summary, run, busy }: { summary: PersonS
           >
             {free.map((m) => (
               <option key={m.month} value={m.month}>
-                {shortMonth(m.month)}
+                {monthLabel(m.month)}
               </option>
             ))}
           </select>
