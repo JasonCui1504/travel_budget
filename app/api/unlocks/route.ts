@@ -18,13 +18,17 @@ export async function PUT(request: NextRequest) {
   const [cycle, people] = await Promise.all([getCycle(), listPeople()]);
   const db = await getTravelDb();
   await db.batch(
-    people.flatMap((p) =>
-      monthsBetween(cycle.start_month, cycle.end_month).map((month) => ({
-        sql: `INSERT INTO month_unlocks (person_id, month, unlocked) VALUES (?, ?, ?)
-              ON CONFLICT(person_id, month) DO UPDATE SET unlocked = excluded.unlocked`,
-        args: [p.id, month, through && month <= through ? 1 : 0],
-      }))
-    ),
+    [
+      ...people.flatMap((p) =>
+        monthsBetween(cycle.start_month, cycle.end_month).map((month) => ({
+          sql: `INSERT INTO month_unlocks (person_id, month, unlocked) VALUES (?, ?, ?)
+                ON CONFLICT(person_id, month) DO UPDATE SET unlocked = excluded.unlocked`,
+          args: [p.id, month, through && month <= through ? 1 : 0],
+        }))
+      ),
+      // Months unlocked before the budget was shortened, so extending it again doesn't bring them back unlocked.
+      { sql: "UPDATE month_unlocks SET unlocked = 0 WHERE month > ?", args: [cycle.end_month] },
+    ],
     "write"
   );
   return Response.json({ ok: true });

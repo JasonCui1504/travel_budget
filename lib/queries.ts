@@ -6,7 +6,9 @@ import { instantOf, validZone } from "./time";
 const num = (v: unknown) => Number(v ?? 0);
 const str = (v: unknown) => (v == null ? "" : String(v));
 
+/** contribution: what they put in each month before their first contribution change. */
 export type Person = { id: number; slug: string; name: string; contribution: number };
+export type ContributionChange = { id: number; person_id: number; month: string; amount: number };
 export type Cycle = { id: number; start_month: string; end_month: string };
 export type Expense = {
   id: number;
@@ -147,10 +149,13 @@ export const CATEGORIES = [
 ];
 
 /** Every month from start to end inclusive, as YYYY-MM. */
+/** The longest a budget can run: ten years. */
+export const MAX_BUDGET_MONTHS = 120;
+
 export function monthsBetween(start: string, end: string): string[] {
   const out: string[] = [];
   let [y, m] = start.split("-").map(Number);
-  for (let month = start; month <= end && out.length < 36; ) {
+  for (let month = start; month <= end && out.length < MAX_BUDGET_MONTHS; ) {
     out.push(month);
     m += 1;
     if (m > 12) {
@@ -187,6 +192,13 @@ export async function listPeople(): Promise<Person[]> {
     name: str(r.name),
     contribution: num(r.contribution),
   }));
+}
+
+/** Everyone's contribution changes, oldest first. */
+async function listContributionChanges(): Promise<ContributionChange[]> {
+  const db = await getTravelDb();
+  const rs = await db.execute("SELECT id, person_id, month, amount FROM contribution_changes ORDER BY month");
+  return rs.rows.map((r) => ({ id: num(r.id), person_id: num(r.person_id), month: str(r.month), amount: num(r.amount) }));
 }
 
 /** The current cycle: the latest one, created on first use if none exists. */
@@ -247,8 +259,13 @@ export type PersonSummary = {
   unlocked: number;
   spent: number;
   remaining: number;
-  /** Per month in the cycle: unlocked flag, spent, and what's left of the contribution. */
-  months: { month: string; unlocked: boolean; spent: number; leftOver: number }[];
+  /** Per month in the cycle: what they contribute, unlocked flag, spent, and what's left of the contribution. */
+  months: { month: string; contribution: number; unlocked: boolean; spent: number; leftOver: number }[];
+  /**
+   * The cycle split wherever their contribution changes, in order. id is the
+   * contribution change that sets the amount, null when it's their starting amount.
+   */
+  contributions: { id: number | null; from: string; to: string; amount: number }[];
 };
 
 export type BudgetSummary = {
@@ -256,7 +273,8 @@ export type BudgetSummary = {
   months: string[];
   people: PersonSummary[];
   unlockedPool: number;
-  fullYearPool: number;
+  /** Everyone's contributions for every month of the cycle, unlocked or not. */
+  fullPool: number;
   spent: number;
   remaining: number;
   /** The last month unlocked for everyone, or "" when none is. */
@@ -274,7 +292,7 @@ export type BudgetSummary = {
   forecast: Forecast;
 };
 
-/** Where the year is heading: what's spent plus the estimated costs of trips still to come. */
+/** Where the budget is heading: what's spent plus the estimated costs of trips still to come. */
 export type Forecast = {
   estimated: number;
   /** Months with estimated costs. left: what the pool has once they're paid, if every month up to then is unlocked. */
@@ -284,14 +302,15 @@ export type Forecast = {
 };
 
 /**
- * The BUDGET sheet's maths. Each person's pool is their contribution times
- * the months they've unlocked; a month's left-over can go negative as long
+ * The BUDGET sheet's maths. Each person's pool is what they contribute in
+ * each of the months they've unlocked; a month's left-over can go negative as long
  * as the pool as a whole holds.
  */
 export async function getBudgetSummary(): Promise<BudgetSummary> {
-  const [cycle, people, unlocks, expenses] = await Promise.all([
+  const [cycle, people, changes, unlocks, expenses] = await Promise.all([
     getCycle(),
     listPeople(),
+    listContributionChanges(),
     getUnlocks(),
     listExpenses(),
   ]);
@@ -299,16 +318,25 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
   const inCycle = expenses.filter((e) => e.month >= cycle.start_month && e.month <= cycle.end_month);
 
   const summaries = people.map((person) => {
+    const own = changes.filter((c) => c.person_id === person.id);
+    const contributions: PersonSummary["contributions"] = [];
+    for (const month of months) {
+      const change = own.filter((c) => c.month <= month).at(-1);
+      const last = contributions.at(-1);
+      if (last && last.id === (change?.id ?? null)) last.to = month;
+      else contributions.push({ id: change?.id ?? null, from: month, to: month, amount: change?.amount ?? person.contribution });
+    }
     const rows = months.map((month) => {
+      const contribution = contributions.find((c) => c.from <= month && month <= c.to)!.amount;
       const unlocked = unlocks.get(`${person.id}|${month}`) ?? false;
       const spent = inCycle
         .filter((e) => e.person_id === person.id && e.month === month)
         .reduce((s, e) => s + e.amount, 0);
-      return { month, unlocked, spent, leftOver: person.contribution - spent };
+      return { month, contribution, unlocked, spent, leftOver: contribution - spent };
     });
-    const unlocked = rows.filter((r) => r.unlocked).length * person.contribution;
+    const unlocked = rows.filter((r) => r.unlocked).reduce((s, r) => s + r.contribution, 0);
     const spent = inCycle.filter((e) => e.person_id === person.id).reduce((s, e) => s + e.amount, 0);
-    return { person, unlocked, spent, remaining: unlocked - spent, months: rows };
+    return { person, unlocked, spent, remaining: unlocked - spent, months: rows, contributions };
   });
 
   const unlockedPool = summaries.reduce((s, p) => s + p.unlocked, 0);
@@ -340,7 +368,7 @@ export async function getBudgetSummary(): Promise<BudgetSummary> {
     months,
     people: summaries,
     unlockedPool,
-    fullYearPool: people.reduce((s, p) => s + p.contribution, 0) * months.length,
+    fullPool: summaries.reduce((s, p) => s + p.months.reduce((t, m) => t + m.contribution, 0), 0),
     spent,
     remaining: unlockedPool - spent,
     unlockedThrough,
@@ -376,7 +404,10 @@ async function getForecast(months: string[], people: PersonSummary[], trips: Tri
     if (due.length === 0) continue;
     const sum = due.reduce((s, t) => s + t.estimated, 0);
     estimated += sum;
-    const pool = people.reduce((s, p) => s + p.person.contribution * p.months.filter((m) => m.unlocked || m.month <= month).length, 0);
+    const pool = people
+      .flatMap((p) => p.months)
+      .filter((m) => m.unlocked || m.month <= month)
+      .reduce((s, m) => s + m.contribution, 0);
     rows.push({ month, trips: due, estimated: sum, left: pool - spent - estimated });
   }
   return {

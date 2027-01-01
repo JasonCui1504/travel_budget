@@ -12,6 +12,7 @@ const LINKS = [
   { href: "/trips", label: "Trips" },
   { href: "/atlas", label: "Atlas" },
   { href: "/trash", label: "Bin" },
+  { href: "/settings", label: "Settings" },
 ];
 
 export default function Header({ user }: { user: string }) {

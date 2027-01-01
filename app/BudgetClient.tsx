@@ -286,9 +286,12 @@ function BudgetMeter({ name, spent, unlocked }: { name: string; spent: number; u
   );
 }
 
-/** The year's budget against what's spent plus what upcoming trips are estimated to cost, then month by month. */
+/** The whole budget against what's spent plus what upcoming trips are estimated to cost, then month by month. */
 function ForecastCard({ summary }: { summary: BudgetSummary }) {
-  const { forecast: f, spent, fullYearPool: pool } = summary;
+  const { forecast: f, spent, fullPool: pool } = summary;
+  const end = monthName(summary.cycle.end_month, true);
+  // Past a year the same month comes round twice, so the rows say which.
+  const long = summary.months.length > 12;
   const total = spent + f.estimated;
   const left = pool - total;
   const scale = Math.max(pool, total, 1);
@@ -305,9 +308,9 @@ function ForecastCard({ summary }: { summary: BudgetSummary }) {
   return (
     <section className="rounded-lg border border-line bg-surface p-4">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-sm font-medium text-subtle">Forecast for the year</h2>
+        <h2 className="text-sm font-medium text-subtle">Forecast through {end}</h2>
         <span className="text-sm tabular-nums" style={{ color: left >= 0 ? OK : BAD }}>
-          {left >= 0 ? `${usd(left, 0)} left after planned trips` : `${usd(-left, 0)} over the year's budget`}
+          {left >= 0 ? `${usd(left, 0)} left after planned trips` : `${usd(-left, 0)} over the whole budget`}
         </span>
       </div>
       <div className="flex h-3.5 w-full gap-0.5 overflow-hidden rounded" style={{ background: TRACK }} aria-hidden>
@@ -322,14 +325,17 @@ function ForecastCard({ summary }: { summary: BudgetSummary }) {
           <span style={{ color: left >= 0 ? `${POOL}80` : BAD }}>■</span> {usd(f.estimated, 0)} estimated
         </span>
         <span>
-          {usd(total, 0)} of {usd(pool, 0)} for the year
+          {usd(total, 0)} of {usd(pool, 0)} by {end}
         </span>
       </p>
       {f.months.length > 0 && (
         <ul className="mt-3 flex flex-col">
           {f.months.map((m) => (
             <li key={m.month} className="flex items-baseline gap-3 border-t border-line py-1.5 text-sm">
-              <span className="w-8 shrink-0 font-semibold text-prose">{monthName(m.month)}</span>
+              <span className={`${long ? "w-14" : "w-8"} shrink-0 font-semibold text-prose`}>
+                {monthName(m.month)}
+                {long && ` ’${m.month.slice(2, 4)}`}
+              </span>
               <span className="min-w-0 flex-1 text-subtle">{tripLinks(m.trips)}</span>
               <span className="shrink-0 text-right tabular-nums text-prose">
                 ~{usd(m.estimated, 0)}
@@ -347,7 +353,7 @@ function ForecastCard({ summary }: { summary: BudgetSummary }) {
       )}
       {f.months.length > 0 && <p className="mt-1 text-xs text-faint">Left or short is against what&rsquo;s unlocked by that month.</p>}
       {f.unestimated.length > 0 && <p className="mt-2 text-xs text-faint">Not included, no estimated costs yet: {tripLinks(f.unestimated)}</p>}
-      {f.months.length === 0 && f.unestimated.length === 0 && <p className="mt-2 text-xs text-faint">No trips coming up in this budget year.</p>}
+      {f.months.length === 0 && f.unestimated.length === 0 && <p className="mt-2 text-xs text-faint">No trips coming up in this budget.</p>}
     </section>
   );
 }
@@ -464,9 +470,11 @@ export default function BudgetClient({
     });
   }
 
-  const ifAllUnlocked = summary.fullYearPool - summary.spent;
+  const ifAllUnlocked = summary.fullPool - summary.spent;
   const poolPct = summary.unlockedPool > 0 ? Math.min(1, summary.spent / summary.unlockedPool) : 0;
-  const monthly = people.reduce((s, p) => s + p.contribution, 0);
+  // The next month to unlock, and what everyone adds to the pool that month.
+  const nextMonth = summary.months.find((m) => m > summary.unlockedThrough);
+  const nextAdds = summary.people.reduce((s, p) => s + (p.months.find((m) => m.month === nextMonth)?.contribution ?? 0), 0);
 
   return (
     <div className="flex flex-col gap-6">
@@ -498,7 +506,9 @@ export default function BudgetClient({
               ))}
             </select>
           </label>
-          <p className="mt-1 text-xs text-faint">{usd(monthly, 0)} added per month unlocked</p>
+          <p className="mt-1 text-xs text-faint">
+            {nextMonth ? `${monthName(nextMonth, true)} adds ${usd(nextAdds, 0)} next` : "Every month is unlocked"}
+          </p>
         </div>
 
         <div className="rounded-lg border border-line bg-surface p-4">
@@ -538,27 +548,17 @@ export default function BudgetClient({
       <div className="grid gap-3 md:grid-cols-2">
         {summary.people.map((p) => {
           const ok = p.remaining >= 0;
+          // What they put in this month, and the next change to it.
+          const now = p.contributions.find((c) => c.from <= defaultMonth && defaultMonth <= c.to)!;
+          const next = p.contributions.find((c) => c.from > defaultMonth);
           return (
             <div key={p.person.id} className="rounded-lg border border-line bg-surface p-4">
-              <div className="flex items-baseline justify-between">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <span className="text-prose">{p.person.name}</span>
-                <label className="flex items-center gap-1.5 text-xs text-faint">
-                  contributes
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    defaultValue={p.person.contribution}
-                    key={p.person.contribution}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v >= 0 && v !== p.person.contribution)
-                        run(() => api(`people/${p.person.id}`, "PUT", { name: p.person.name, contribution: v }));
-                    }}
-                    className={`${inputCls} w-20 py-0.5 text-xs tabular-nums`}
-                  />
-                  / month
-                </label>
+                <Link href="/settings" className="text-xs tabular-nums text-faint hover:text-prose" title="Change in Settings">
+                  {usd(now.amount, 0)} / month
+                  {next && `, ${usd(next.amount, 0)} from ${monthName(next.from, true)}`}
+                </Link>
               </div>
               <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
                 <div>
@@ -779,6 +779,7 @@ export default function BudgetClient({
                     <td className="whitespace-nowrap py-1.5 pr-3 text-subtle">
                       <span className="font-semibold text-prose" title="The month this expense counts toward">
                         {monthName(x.month)}
+                        {summary.months.length > 12 && ` ’${x.month.slice(2, 4)}`}
                       </span>
                       {x.trip_id != null && tripStart.get(x.trip_id) && (
                         <span className="ml-1 text-xs text-faint" title="The trip's first day">
@@ -831,7 +832,7 @@ export default function BudgetClient({
         </div>
       </section>
 
-      <Todos todos={todos} trips={trips} leftForYear={ifAllUnlocked} />
+      <Todos todos={todos} trips={trips} leftInPool={ifAllUnlocked} />
     </div>
   );
 }

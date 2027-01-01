@@ -32,7 +32,16 @@ const SCHEMA = [
     whom TEXT NOT NULL DEFAULT '',
     sort INTEGER NOT NULL DEFAULT 0
   )`,
-  // One budget year, e.g. 2026-09 through 2027-06.
+  // From this month on, a person contributes this much a month, until their next change.
+  // Before their first change it's people.contribution.
+  `CREATE TABLE IF NOT EXISTS contribution_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    month TEXT NOT NULL,
+    amount REAL NOT NULL CHECK (amount >= 0),
+    UNIQUE (person_id, month)
+  )`,
+  // One budget period, e.g. 2026-09 through 2027-06. The end can be moved on /settings.
   `CREATE TABLE IF NOT EXISTS cycles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     start_month TEXT NOT NULL,
